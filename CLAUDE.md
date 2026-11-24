@@ -130,3 +130,8 @@ test/support/  テスト用の補助（D1 互換シムなど）
 - すでに Open の PR があるブランチに追加のコミットをプッシュしたら、プッシュした直後に `pr-review` スキルを実行する（差分レビュー）。
 - レビューで見つかった指摘を、利用者の確認なしに自分で修正しない。修正は利用者が指示したときだけ行う。
 - 手順は `.claude/skills/pr-review/SKILL.md`、視点は `.claude/agents/pr-review-*.md` を参照。
+
+## Ownership
+This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it.
+
+When you change anything beyond what the task asked for (merging duplicate code, renaming, moving files, fixing nearby bugs), list each of those changes separately in your final summary so I can check them in the diff.
