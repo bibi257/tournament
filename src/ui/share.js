@@ -286,8 +286,7 @@ export async function pushNow() {
   if (dirty && S.status === 'ok') schedulePush();
 }
 
-/** 運営なら、今の大会データの送信を予約する（少し待ってまとめて送る）。別のタブから取り込んだ内容を公開するときにも使う */
-export function schedulePush() {
+function schedulePush() {
   if (!isAdmin() || S.status === 'auth') return;
   dirty = true;
   clearTimeout(pushTimer);
@@ -578,8 +577,45 @@ function handleLinkHash() {
   }
 }
 
+/**
+ * 同じブラウザの別のタブで、運営の共有の設定が変わったら（共有を始めた・入り直した・パスワードを変えた・切断した）、この画面も合わせる。
+ * 共有を始める前から開いていたタブも運営になり、自分の保存を自分で送る（PLAN D71）。
+ * 取り込んだ画面からは送らない（運営の画面が2つあると、同じ内容を同じ秒に2回送り、サーバーが 429 で拒むため）。
+ * 閲覧中の画面と、閲覧の設定（別のタブで閲覧を始めた）には合わせない（この画面の表示を勝手に閲覧に切り替えないため）
+ */
+function followOtherTabShare() {
+  if (isViewer()) return;
+  const c = loadCfg();
+  if (c?.role === 'admin') {
+    const same = S.cfg?.code === c.code;
+    S.cfg = c;
+    if (!same) {
+      S.rev = -1;
+      S.crev = -1;
+      S.comments = [];
+      S.reports = [];
+      S.keepUntil = null;
+    }
+    S.status = c.exp * 1000 < Date.now() ? 'auth' : 'ok';
+    S.message = S.status === 'auth' ? '前回のログインの有効期限が切れました' : '';
+    startPolling();
+    if (!same) pollOnce();
+    emit();
+  } else if (isAdmin()) {
+    // 別のタブで切断・共有の終了をした。この画面も運営をやめる（設定は消えているので、書き直さない）
+    clearTimeout(pollTimer);
+    clearTimeout(pushTimer);
+    dirty = false;
+    S.cfg = null;
+    S.comments = [];
+    S.reports = [];
+    setStatus('off');
+  }
+}
+
 export function initShare() {
   onSaved(schedulePush);
+  window.addEventListener('storage', (e) => { if (e.key === KEY || e.key === null) followOtherTabShare(); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden && S.cfg) pollOnce(); });
   window.addEventListener('online', () => { if (S.cfg) pollOnce(); });
   window.addEventListener('hashchange', handleLinkHash);

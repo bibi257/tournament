@@ -79,3 +79,31 @@ test('閲覧専用のあいだは、別のタブの保存を取り込まない�
   store.setReadOnly(false);
   store.reloadLocal();
 });
+
+/** 更新の時刻を指定した大会データの保存の中身（serializeState は保存の時刻を入れるので、あとで差し替える） */
+const savedAt = (name, at) => {
+  const o = JSON.parse(serializeState(named(name)));
+  o.meta.updatedAt = at;
+  return JSON.stringify(o);
+};
+
+test('別のタブの保存が今の内容より古ければ取り込まない（届く順番が書いた順と違っても、後から書いた内容にそろえる）', () => {
+  storage = new Map();
+  store.initState();
+  assert.equal(store.adoptSaved(savedAt('新しい', '2099-01-01T10:00:02.000Z')), true);
+  assert.equal(store.adoptSaved(savedAt('古い', '2099-01-01T10:00:01.000Z')), false);
+  assert.equal(store.getState().players[0].name, '新しい');
+  assert.equal(store.adoptSaved(savedAt('もっと新しい', '2099-01-01T10:00:03.000Z')), true);
+  assert.equal(store.getState().players[0].name, 'もっと新しい');
+});
+
+test('wroteRecently: この画面が自動保存に書いた直後だけ true（取り込んでも変わらない）', () => {
+  storage = new Map();
+  store.initState();
+  store.setState(named('山田'));
+  assert.equal(store.wroteRecently(5000), true);
+  assert.equal(store.wroteRecently(-1), false);
+  storage = null; // 書けなかった保存は数えない
+  store.setState(named('佐藤'));
+  storage = new Map();
+});

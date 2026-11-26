@@ -67,3 +67,34 @@ test('入力を開いたままのタブは、別のタブの変更を取り込�
   await a.click('.tabs [data-tab=tournament]');
   await expect(a.locator('.results tbody tr.st-done')).toHaveCount(2);
 });
+
+// 確認（confirm）を開いているあいだは、別のタブの保存が届かない（Chromium では、自動保存を読み直しても古い内容が返る）。
+// 2つのタブがほぼ同時に保存すると、届く順番が逆になり、片方のタブが自動保存と違う内容を出していた（PR #81 のレビュー R-24）
+test('2つのタブがほぼ同時に保存しても、どちらも後から保存した内容にそろい、置き換わった側に知らせが出る', async ({ context }) => {
+  const a = await context.newPage();
+  acceptDialogs(a);
+  await open(a);
+  await importNames(a, ['山田 太郎', '佐藤 花子']);
+  const b = await context.newPage();
+  await b.goto('/');
+  await expect(b.locator('#player-count')).toHaveText('2人');
+
+  // タブBで「全員削除」の確認を出し、そのあいだにタブAで1人足してから、タブBで OK を押す（後から保存するのはタブB）
+  b.once('dialog', async (d) => {
+    await a.fill('#new-player', '鈴木 一郎');
+    await a.press('#new-player', 'Enter');
+    await expect(a.locator('#player-count')).toHaveText('3人');
+    await d.accept();
+  });
+  await b.click('[data-act=clear-players]');
+
+  // どちらのタブも、後から保存したタブBの内容（0人）にそろう。直前の変更が置き換わったタブAに知らせが出る
+  await expect(a.locator('#player-count')).toHaveText('0人');
+  await expect(a.locator('#toast')).toContainText('別のタブでもほぼ同時に変更があったため');
+  await b.waitForTimeout(500); // タブAの保存の知らせ（古い内容）がタブBに届くのを待つ
+  await expect(b.locator('#player-count')).toHaveText('0人');
+  for (const pg of [a, b]) {
+    await pg.reload();
+    await expect(pg.locator('#player-count')).toHaveText('0人');
+  }
+});

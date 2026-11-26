@@ -1,6 +1,6 @@
 // エントリポイント: タブ切替・ヘッダー操作・保存/読込
 
-import { getState, setState, onChange, onSaveStatus, initState, isReadOnly, undo, canUndo, undoLabel, onUndoChange, adoptSaved, STORAGE_KEY } from './store.js';
+import { getState, setState, onChange, onSaveStatus, initState, isReadOnly, undo, canUndo, undoLabel, onUndoChange, STORAGE_KEY } from './store.js';
 import { toast, downloadBlob, safeFileName, fontsReady } from './io.js';
 import { createState, parseState, serializeState, hasContent } from '../core/state.js';
 import { renderSetup, setupSetupView } from './setupView.js';
@@ -19,7 +19,8 @@ import { setupExportMenus } from './exportMenu.js';
 import { renderMyPanel, setupMyMatch } from './myMatch.js';
 import { updateElapsed, setupElapsedTimer } from './startMatch.js';
 import { eventTitle } from '../core/edition.js';
-import { S, initShare, isSharing, isViewer, isAdmin, onShareChange, openShareDialog, setupShareDialog, schedulePush } from './share.js';
+import { onOtherTabSaved } from './otherTab.js';
+import { S, initShare, isSharing, isViewer, isAdmin, onShareChange, openShareDialog, setupShareDialog } from './share.js';
 
 const TABS = { setup: renderSetup, tournament: renderTournament, league: renderLeague, standings: renderStandings, comments: renderComments };
 const TAB_KEY = 'bukatsu-taikai:tab';
@@ -93,22 +94,6 @@ function onUndoKey(e) {
   if (!canUndo()) return;
   e.preventDefault();
   doUndo();
-}
-
-/**
- * 開いた時点の大会データをもとに、閉じるときに保存するダイアログ（結果入力・組み合わせの確認・選択）。
- * 開いているあいだに別のタブの内容を取り込んだら閉じる（そのまま保存すると、開いた時点の古い表を書き戻し、別のタブの変更を消すため）
- */
-const STALE_DIALOGS = ['result-dialog', 'pairing-dialog', 'choice-dialog'];
-
-/** 別のタブ・ウィンドウで保存された内容を取り込む */
-function onOtherTabSaved(raw) {
-  if (!adoptSaved(raw)) return;
-  const open = STALE_DIALOGS.map((id) => document.getElementById(id)).filter((d) => d?.open);
-  open.forEach((d) => d.close());
-  if (open.length) toast('別のタブで大会データが変わったため、入力を閉じました。もう一度開いてください', { error: true });
-  // 保存したタブが、運営のセッションを持たないことがある（共有を始める前から開いていたタブ）。運営のこの画面から公開する
-  schedulePush();
 }
 
 /** 「新規」「読込」の確認に足す注意。過去の大会も一緒に置き換わること、共有中は公開している内容も置き換わること */
