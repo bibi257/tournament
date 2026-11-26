@@ -2,14 +2,14 @@
 
 実行日: 2026-11-15 / 環境: Linux（クラウドコンテナ）、Node.js 22.22.0、Chromium（Playwright 1.56.1 の 1194）、Electron 44.10.1
 
-最新の実行（2026-11-26・2つのタブと共有の修正 R-22〜R-24。PLAN D71）: `npm test` 373 / 373、`npm run test:e2e` 実行中（結果は次のコミットで記録）（Chromium は事前インストール版 1243 を PW_CHROMIUM_PATH で指定）。`npm run test:electron`・`npm run dist:win` は今回未実行（Electron の起動の処理は変えていない）
+最新の実行（2026-11-26・2つのタブと共有の修正 R-22〜R-24。PLAN D71）: `npm test` 373 / 373、`npm run test:e2e` 359 / 359 成功（Chromium は事前インストール版 1243 を PW_CHROMIUM_PATH で指定）。`npm run test:electron`・`npm run dist:win` は今回未実行（Electron の起動の処理は変えていない）
 
 ## 2026-11-26 2つのタブと共有（PR #81 の差分レビューの R-22〜R-24。PLAN D71）
 
 | 項目 | 結果 |
 | --- | --- |
 | `npm test` | 373 / 373 成功（`store.test.js` に、古い保存を取り込まない・`wroteRecently` の2件を追加） |
-| `npm run test:e2e` | 実行中（結果は次のコミットで記録）（`share.spec.js` の R-02 のテストを書き直し、`multiTab.spec.js` に1件追加） |
+| `npm run test:e2e` | 359 / 359 成功（`share.spec.js` の R-02 のテストを書き直し、`multiTab.spec.js` に1件追加） |
 | R-22・R-23 共有の設定をタブで合わせる | E2E: 共有を始める前から開いていたタブが「共有中」になる。そのタブで1人足すと、送信（PUT）はそのタブの1回だけで、どちらのタブにも「通信エラー」が出ず、閲覧者に届く。そのタブの「新規」の確認に共有中の注意が出る。運営のタブで切断すると、そのタブも運営をやめる |
 | R-24 ほぼ同時の保存 | E2E: タブBの「全員削除」の確認のあいだにタブAで1人足し、タブBで OK → どちらのタブも後から保存したタブBの内容（0人）にそろい、再読み込みしても同じ。直前の変更が置き換わったタブAに知らせが出る |
 | 修正前のコードでの再現 | 上の2件の E2E は、修正前のコード（main の 6d78c1d）で失敗することを確認 |
