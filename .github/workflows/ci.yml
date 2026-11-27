@@ -22,5 +22,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      # E2E は本物の Chromium で動かす（playwright.config.js の channel: 'chromium'。PLAN D72）。
+      # このコマンドは本物の Chromium も入れる。--only-shell にすると E2E が起動できなくなる
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
