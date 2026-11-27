@@ -16,7 +16,9 @@ export default defineConfig({
     launchOptions: {
       // ロケール未設定（LANG=C）の Linux では日本語のダウンロード名が "download" になるため UTF-8 を指定
       env: { ...process.env, LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8' },
-      // 事前インストール済みの Chromium がある環境ではそれを使う
+      // 事前インストール済みの Chromium がある環境ではそれを使う。指すのは本物の Chromium の実行ファイル（headless shell は不可）。
+      // executablePath を指定すると上の channel は効かず、ここで指したブラウザで動く。headless shell を指すと、
+      // 別ウィンドウの中の全画面のテスト（callWindow.spec.js）が失敗する（PLAN D72）
       ...(process.env.PW_CHROMIUM_PATH ? { executablePath: process.env.PW_CHROMIUM_PATH } : {}),
     },
   },

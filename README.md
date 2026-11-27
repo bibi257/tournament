@@ -138,6 +138,8 @@ npm run test:electron  # Electron 版の起動確認
 npm run serve:share  # 共有機能を手元で試す（http://localhost:4174/）
 ```
 
+E2E テストは本物の Chromium で動きます（headless shell ではありません。PLAN D72）。初回は `npx playwright install chromium` でブラウザを入れてください。入れずに手元の Chromium を使うときは、`PW_CHROMIUM_PATH` にその実行ファイル（本物の Chromium）のパスを指定します。
+
 フォントは IBM Plex Sans JP・IBM Plex Mono（SIL Open Font License 1.1）を同梱しています。`npm run build` が `node_modules` から `web/fonts/` にそろえます（コミットしません）。外部の配信サービスは使わないので、オフラインでも同じ見た目です。ライセンス全文は `web/fonts/LICENSE-*.txt` に入ります。
 
 構成・ルールは `CLAUDE.md`、計画と設計判断は `PLAN.md`、テスト結果は `TEST_REPORT.md`、残課題は `TODO.md` を参照してください。
