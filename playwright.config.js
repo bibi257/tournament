@@ -6,6 +6,9 @@ export default defineConfig({
   fullyParallel: true,
   reporter: [['list']],
   use: {
+    // 本物の Chromium（新しいヘッドレスモード）で動かす。既定の headless shell は軽い代わりに、
+    // 別ウィンドウ（ポップアップ）の全画面など、利用者のブラウザと違う動きがある（PLAN D72）
+    channel: 'chromium',
     baseURL: 'http://localhost:4173/',
     viewport: { width: 1300, height: 900 },
     acceptDownloads: true,
