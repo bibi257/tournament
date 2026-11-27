@@ -643,13 +643,14 @@ test('送信の応答が返らないときは、時間切れで「通信エラ�
   await admin.close();
 });
 
-// 共有を始める前から開いていたタブは、運営のセッションを持たない。そのタブで編集すると、
-// 運営のタブは表示を合わせるだけで送信せず、閲覧者に届かなかった（レビューの指摘 R-02）
-test('共有を始める前から開いていた別のタブで編集しても、運営のタブが取り込んで公開する', async ({ browser, request }) => {
+// 共有を始める前から開いていたタブは、運営のセッションを持たなかった。そのタブで編集しても閲覧者に届かず（PR #81 のレビュー R-02）、
+// 運営のタブが取り込んで送る直し方では、運営のタブが2つあると同じ秒に2回送って 429 の通信エラーになり（R-22）、
+// そのタブの「新規」の確認に、公開している内容も置き換わる注意が出なかった（R-23）。共有の設定もタブのあいだで合わせる（PLAN D71）
+test('共有を始める前から開いていたタブも運営になり、自分の変更を1回だけ送る。運営の確認の注意も出る', async ({ browser, request }) => {
   const ctx = await browser.newContext();
   await withIp(ctx, '10.0.9.11');
   const other = await ctx.newPage();
-  acceptDialogs(other);
+  const otherDialogs = acceptDialogs(other);
   await open(other);
   await importNames(other, ['山田 太郎']);
   const adminPage = await ctx.newPage();
@@ -665,10 +666,30 @@ test('共有を始める前から開いていた別のタブで編集しても�
   };
   await expect.poll(names).toEqual(['山田 太郎']);
 
-  // 共有のセッションを持たないタブで1人足す → 運営のタブが取り込み、公開する
-  await expect(other.locator('#share-chip')).toBeHidden();
+  // 先に開いていたタブも、運営の共有に合わせる
+  await expect(other.locator('#share-chip')).toContainText(`共有中 ${code}`);
+
+  // そのタブで1人足す → 送るのはそのタブだけ（1回）。通信エラーは出ない
+  const puts = [];
+  for (const pg of [other, adminPage]) pg.on('request', (r) => { if (r.method() === 'PUT' && r.url().endsWith('/state')) puts.push(pg === other ? 'other' : 'admin'); });
   await importNames(other, ['佐藤 花子']);
   await expect(adminPage.locator('#player-count')).toHaveText('2人');
   await expect.poll(names, { timeout: 10000 }).toEqual(['山田 太郎', '佐藤 花子']);
+  await adminPage.waitForTimeout(2500); // 取り込んだ側が送るなら、1.5秒後に送るはず
+  expect(puts).toEqual(['other']);
+  for (const pg of [other, adminPage]) await expect(pg.locator('#share-chip')).not.toContainText('通信エラー');
+
+  // そのタブの「新規」の確認に、公開している内容も置き換わる注意が出る（ここではキャンセルする）
+  other.removeAllListeners('dialog');
+  let message = '';
+  other.once('dialog', async (d) => { message = d.message(); await d.dismiss(); });
+  await other.click('[data-action=new]');
+  await expect.poll(() => message).toContain('共有中のため、公開している大会データも新しい内容に置き換わります');
+  expect(otherDialogs).toBeDefined();
+
+  // 運営のタブで切断すると、先に開いていたタブも運営をやめる
+  await adminPage.click('[data-action=share]');
+  await adminPage.click('[data-sh=disconnect]');
+  await expect(other.locator('#share-chip')).toBeHidden();
   await ctx.close();
 });

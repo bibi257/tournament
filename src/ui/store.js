@@ -13,6 +13,7 @@ let readOnly = false;
 let localBackup = null; // 閲覧を始める前の自分の大会データ（自動保存が使えない環境でも閲覧後に戻すため）
 const savedListeners = new Set();
 let undoHistory = createUndo(); // 「元に戻す」の履歴（再読み込みで消える）
+let lastWriteAt = null; // この画面が最後に自動保存に書いた時刻（ミリ秒）
 const undoListeners = new Set();
 
 export function getState() {
@@ -129,10 +130,18 @@ export function adoptSaved(raw) {
   if (readOnly || typeof raw !== 'string') return false;
   const r = parseState(raw);
   if (!r.ok) return false;
+  // 今の内容より古い保存は取り込まない。ほぼ同時に2つのタブが保存すると、後から書いたほうが自動保存に残る。
+  // 届く順番は書いた順と限らないので、更新の時刻で比べて、どのタブも後から書いた内容にそろえる（PLAN D71）
+  if (state?.meta?.updatedAt && r.state.meta.updatedAt && r.state.meta.updatedAt < state.meta.updatedAt) return false;
   state = r.state;
   clearUndo();
   listeners.forEach((f) => f());
   return true;
+}
+
+/** この画面が、ms ミリ秒以内に自動保存に書いたか（別のタブの内容で、この画面の直前の変更が置き換わったかを見分けるため） */
+export function wroteRecently(ms) {
+  return lastWriteAt !== null && Date.now() - lastWriteAt <= ms;
 }
 
 export function onSaveStatus(cb) {
@@ -141,7 +150,9 @@ export function onSaveStatus(cb) {
 
 function persist() {
   try {
-    localStorage.setItem(KEY, serializeState(state));
+    const json = serializeState(state);
+    localStorage.setItem(KEY, json);
+    lastWriteAt = Date.now();
     statusCb({ ok: true, at: new Date() });
   } catch {
     statusCb({ ok: false });
