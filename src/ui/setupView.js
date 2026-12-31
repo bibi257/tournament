@@ -2,10 +2,10 @@
 
 import { getState, setState } from './store.js';
 import { h, toast, readFileBytes } from './io.js';
-import { makePlayers, validatePlayers, movePlayer, resizeTables, cleanName, setupProgress, MAX_TABLES } from '../core/players.js';
+import { makePlayers, replacePlayers, countUsedInTables, validatePlayers, movePlayer, resizeTables, cleanName, setupProgress, MAX_TABLES } from '../core/players.js';
 import { generateTournament, bracketSize, MAX_PLAYERS, MIN_PLAYERS } from '../core/bracket.js';
 import { generateLeague, MAX_LEAGUE_PLAYERS } from '../core/league.js';
-import { decodeText, namesFromCSV } from '../core/csv.js';
+import { decodeText, namesFromCSV, formatImportNames } from '../core/csv.js';
 import { editionsCardHtml, keepEditionsFold } from './editions.js';
 import { localToday, validateSchedule } from '../core/schedule.js';
 import { planSeeds, effectiveSeedCount, seedOrderNumbers } from '../core/seeds.js';
@@ -18,6 +18,7 @@ import { askChoice } from './choiceDialog.js';
 import { openPairing } from './pairingDialog.js';
 
 const panel = () => document.getElementById('panel-setup');
+let scheduleTyping = false; // 日付・時刻欄をキーボードで打っている途中か（#108）
 
 function hasResults(obj) {
   return !!obj && Object.keys(obj.results || {}).length > 0;
@@ -44,7 +45,7 @@ export function renderSetup() {
         <div class="form-row schedule-row"><label for="meta-date">開催日時</label>
           <input type="date" id="meta-date" value="${h(st.meta.date)}" min="${localToday()}">
           <input type="time" id="meta-time" value="${h(st.meta.time)}" aria-label="開始時刻" ${st.meta.date ? '' : 'disabled'}>
-          ${st.meta.date ? '<button type="button" class="small" data-act="clear-schedule">日時を消す</button>' : ''}</div>
+          <button type="button" class="small" data-act="clear-schedule" id="clear-schedule"${st.meta.date ? '' : ' hidden'}>日時を消す</button></div>
         <p class="hint">過去の日付・時刻は設定できません。時刻は決まっていなければ空欄のままで構いません（日付を入れると時刻を入力できます）。</p>
         <p class="error" id="schedule-error" role="alert"></p>
       </div>
@@ -337,7 +338,16 @@ function onClick(e) {
     const el = document.getElementById(btn.dataset.target);
     if (el) el.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: btn.dataset.target === 'setup-create' ? 'center' : 'start' });
   } else if (act === 'up' || act === 'down') {
+    const movedId = st.players[i]?.id;
     update({ players: movePlayer(st.players, i, act === 'up' ? -1 : 1) });
+    // 並べ替えの後も、同じ人の並べ替えボタンにフォーカスを残す（端に着いたら反対側のボタンへ。キーボード操作のため #112）
+    if (movedId) {
+      const row = [...panel().querySelectorAll('table.players tbody tr')].find((tr) => tr.dataset.id === movedId);
+      const sameBtn = row?.querySelector(`button[data-act="${act}"]`);
+      const otherBtn = row?.querySelector(`button[data-act="${act === 'up' ? 'down' : 'up'}"]`);
+      const target = sameBtn && !sameBtn.disabled ? sameBtn : otherBtn;
+      if (target && !target.disabled) target.focus();
+    }
   } else if (act === 'del') {
     const p = st.players[i];
     const msg = usedIn(st, p.id)
@@ -346,9 +356,14 @@ function onClick(e) {
     if (!confirm(msg)) return;
     update({ players: st.players.filter((_, j) => j !== i) });
   } else if (act === 'clear-players') {
-    if (!confirm(`参加者 ${st.players.length}人をすべて削除しますか？`)) return;
+    const used = countUsedInTables(st, st.players.map((p) => p.id));
+    const msg = used
+      ? `参加者 ${st.players.length}人をすべて削除しますか？\n作成済みの表に含まれる${used}人が、表を作り直すまで「削除された参加者」と表示されます。`
+      : `参加者 ${st.players.length}人をすべて削除しますか？`;
+    if (!confirm(msg)) return;
     update({ players: [] });
   } else if (act === 'clear-schedule') {
+    scheduleTyping = false;
     update({ meta: { ...st.meta, date: '', time: '' } });
   } else if (act === 'import') {
     openImport();
@@ -380,20 +395,42 @@ function onInput(e) {
   }
 }
 
-/** 開催日時の変更。過去の日時は受け付けず、元の値に戻す（日付・時刻が変わるたびに検査する） */
-function changeSchedule(el) {
+/** 日付の有無に合わせて、時刻欄と「日時を消す」ボタンだけを更新する（入力中に画面全体を作り直さないため #108） */
+function syncScheduleControls(hasDate) {
+  const timeEl = document.getElementById('meta-time');
+  if (timeEl) {
+    timeEl.disabled = !hasDate;
+    if (!hasDate) timeEl.value = '';
+  }
+  const clr = document.getElementById('clear-schedule');
+  if (clr) clr.hidden = !hasDate;
+}
+
+/** 開催日時の変更。キーボード入力中は途中値で元に戻したり空で上書きしたりせず、確定時（focusout / Enter）に検証・反映する（#108） */
+function changeSchedule(el, { commit = false } = {}) {
   const st = getState();
-  const date = document.getElementById('meta-date').value;
-  const time = date ? document.getElementById('meta-time').value : '';
-  const err = validateSchedule(date, time);
+  const dateEl = document.getElementById('meta-date');
+  const timeEl = document.getElementById('meta-time');
+  if (!dateEl || !timeEl) return;
+  const date = dateEl.value;
+  const time = date ? timeEl.value : '';
   const msg = document.getElementById('schedule-error');
+  if (!commit && scheduleTyping) {
+    // 入力途中（年や日を打ち直している途中など）は保存・元に戻すを行わず、確定時（focusout / Enter）に反映する
+    msg.textContent = date ? (validateSchedule(date, time) || '') : '';
+    return;
+  }
+  const err = validateSchedule(date, time);
   if (err) {
     msg.textContent = err;
     el.value = el.id === 'meta-date' ? st.meta.date : st.meta.time; // 元の値に戻す
     return;
   }
   msg.textContent = '';
-  update({ meta: { ...st.meta, date, time } }, { render: el.id === 'meta-date' }); // 日付の有無で時刻欄・ボタンの状態が変わる
+  if (date !== st.meta.date || time !== st.meta.time) {
+    update({ meta: { ...st.meta, date, time } }, { render: false });
+  }
+  syncScheduleControls(!!date);
 }
 
 function onChangeEvt(e) {
@@ -402,12 +439,23 @@ function onChangeEvt(e) {
   if (el.id === 'meta-date' || el.id === 'meta-time') {
     changeSchedule(el);
   } else if (el.id === 'table-count') {
+    // 状態はすぐ更新し、卓名欄の DOM 増減は次のティックに遅らせる（ボタン押下時の blur→change で高さが変わり click が外れるのを防ぐ #112）
     const n = intVal(el, 1, MAX_TABLES, st.tables.length);
-    update({ tables: resizeTables(st.tables, n) });
+    const tables = resizeTables(st.tables, n);
+    el.value = String(n);
+    update({ tables }, { render: false });
+    setTimeout(() => {
+      const list = panel()?.querySelector('.tables-list');
+      if (list) list.innerHTML = getState().tables.map((t, i) => `<input type="text" class="table-name" data-id="${h(t.id)}" value="${h(t.name)}" maxlength="20" aria-label="卓${i + 1}の名前">`).join('');
+      refreshSteps();
+    }, 0);
   } else if (el.id === 'seed-mode') {
     updateSettings({ seedMode: ['random', 'pick'].includes(el.value) ? el.value : 'none' }, { render: true });
+    document.getElementById('seed-mode')?.focus();
   } else if (el.id === 'seed-count') {
-    updateSettings({ seedCount: intVal(el, 0, st.players.length, 0) }, { render: true });
+    const n = intVal(el, 0, st.players.length, 0);
+    el.value = String(n);
+    updateSettings({ seedCount: n }, { render: false });
   } else if (el.matches('input.attend-box')) {
     changeAttendance(el);
   } else if (el.matches('input.seed-pick-box')) {
@@ -419,11 +467,16 @@ function onChangeEvt(e) {
   } else if (el.id === 'third-place') {
     updateSettings({ thirdPlace: el.checked });
   } else if (['pt-win', 'pt-draw', 'pt-loss'].includes(el.id) || el.id === 'allow-draw') {
-    const p = (id, fb) => intVal(document.getElementById(id), 0, 99, fb);
+    const p = (id, fb) => {
+      const inp = document.getElementById(id);
+      const v = intVal(inp, 0, 99, fb);
+      inp.value = String(v);
+      return v;
+    };
     updateSettings({ league: {
       win: p('pt-win', st.settings.league.win), draw: p('pt-draw', st.settings.league.draw),
       loss: p('pt-loss', st.settings.league.loss), allowDraw: document.getElementById('allow-draw').checked,
-    } }, { render: true });
+    } }, { render: false });
   } else if (el.matches('input.name')) {
     // 確定時に前後の空白を除いた値で再表示
     el.value = cleanName(el.value);
@@ -461,8 +514,8 @@ function setupImport() {
     const f = file.files[0];
     if (!f) return;
     try {
-      const names = namesFromCSV(decodeText(await readFileBytes(f)));
-      document.getElementById('im-text').value = names.join('\n');
+      const names = namesFromCSV(decodeText(await readFileBytes(f))).map(cleanName).filter(Boolean);
+      document.getElementById('im-text').value = formatImportNames(names);
       document.getElementById('im-file-name').textContent = `${f.name}（${names.length}人）`;
     } catch {
       document.getElementById('im-error').textContent = 'ファイルを読み込めませんでした';
@@ -480,8 +533,19 @@ function setupImport() {
       document.getElementById('im-error').textContent = `参加者は${MAX_PLAYERS}人までです（取込後 ${base.length + names.length}人）`;
       return;
     }
-    if (replace && st.players.length && !confirm(`今の名簿（${st.players.length}人）を置き換えますか？`)) return;
-    update({ players: [...base, ...makePlayers(names)] });
+    const nextPlayers = replace ? replacePlayers(st.players, names) : [...base, ...makePlayers(names)];
+    if (replace && st.players.length) {
+      const keptIds = new Set(nextPlayers.map((p) => p.id));
+      const dropped = st.players.filter((p) => !keptIds.has(p.id)).map((p) => p.id);
+      const used = countUsedInTables(st, dropped);
+      const msg = used
+        ? `今の名簿（${st.players.length}人）を置き換えますか？\n作成済みの表に含まれる${used}人が名簿から外れ、表を作り直すまで「削除された参加者」と表示されます。`
+        : (st.tournament || st.league)
+          ? `今の名簿（${st.players.length}人）を置き換えますか？\n（同じ名前の参加者は作成済みの表とのつながりを保ちます）`
+          : `今の名簿（${st.players.length}人）を置き換えますか？`;
+      if (!confirm(msg)) return;
+    }
+    update({ players: nextPlayers });
     dlg.close();
     toast(`${names.length}人を取り込みました`);
   });
@@ -492,6 +556,26 @@ export function setupSetupView() {
   p.addEventListener('click', onClick);
   p.addEventListener('input', onInput);
   p.addEventListener('change', onChangeEvt);
+  p.addEventListener('keydown', (e) => {
+    const el = e.target;
+    if (el.id !== 'meta-date' && el.id !== 'meta-time') return;
+    if (e.key === 'Enter') {
+      scheduleTyping = false;
+      changeSchedule(el, { commit: true });
+    } else if (e.key !== 'Tab' && e.key !== 'Escape') {
+      scheduleTyping = true;
+    }
+  });
+  p.addEventListener('pointerdown', (e) => {
+    if (e.target.id === 'meta-date' || e.target.id === 'meta-time') scheduleTyping = false;
+  });
+  p.addEventListener('focusout', (e) => {
+    const el = e.target;
+    if (el.id === 'meta-date' || el.id === 'meta-time') {
+      scheduleTyping = false;
+      changeSchedule(el, { commit: true });
+    }
+  });
   p.addEventListener('submit', onSubmit);
   setupImport();
 }

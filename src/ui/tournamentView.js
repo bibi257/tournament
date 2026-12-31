@@ -17,7 +17,7 @@ import {
   resolveBracket, setTournamentResult, setTournamentTable, roundName, tournamentProgress, missingPlayers,
 } from '../core/bracket.js';
 import { emptyGuideHtml } from './emptyGuide.js';
-import { settleWalkovers } from '../core/attendance.js';
+import { settleWalkovers, rosterChangedForTable } from '../core/attendance.js';
 import { bracketTable, tournamentResultRows, tournamentResultsTable } from '../core/exportData.js';
 import { bracketSvg, tableSvg } from '../render/svg.js';
 import { playerName, tableName } from '../core/state.js';
@@ -29,10 +29,6 @@ const panel = () => document.getElementById('panel-tournament');
 // 「試合結果一覧」は、スマホ幅の「回戦ごと」表示のときだけ畳める（同じ試合を回戦ごとのカードと2回並べないため）。それ以外は常に開く
 const FOLD_KEY = 'tournament-results';
 
-function samePlayers(a, b) {
-  return a.length === b.length && a.every((id) => b.includes(id));
-}
-
 export function renderTournament() {
   const st = getState();
   const t = st.tournament;
@@ -42,7 +38,7 @@ export function renderTournament() {
   }
   const res = resolveBracket(t, st.tables);
   const prog = tournamentProgress(res);
-  const changed = !samePlayers(t.playerIds, st.players.map((p) => p.id));
+  const changed = rosterChangedForTable(t.playerIds, st.players);
   const missing = missingPlayers(t, st.players).length;
   const pct = prog.total ? Math.round((prog.done / prog.total) * 100) : 0;
   const { svg, columns } = bracketSvg(st, { measure: measureText, interactive: true });

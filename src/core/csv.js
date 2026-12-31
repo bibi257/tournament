@@ -104,3 +104,14 @@ export function namesFromCSV(text) {
   if (idx >= 0) { col = idx; rows.shift(); }
   return rows.map((r) => (r[col] ?? '').trim()).filter((s) => s !== '');
 }
+
+/**
+ * CSV ファイルから読み込んだ名前の配列を、一括入力欄にそのまま書いて再解析しても分断されない行テキストにする（#113）。
+ * 名前の中の改行・タブは空白にし、カンマや引用符を含む名前は RFC 4180 の引用符で囲む。
+ */
+export function formatImportNames(names) {
+  return names.map((raw) => {
+    const s = String(raw ?? '').replace(/[\r\n\t]+/g, ' ').trim();
+    return /[,"]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  }).filter(Boolean).join('\n');
+}

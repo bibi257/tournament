@@ -96,3 +96,27 @@ test('履歴: 戻る操作の名前を、新しいものから順に持つ。戻
   assert.equal(big.labels.length, MAX_UNDO);
   assert.equal(undoLabel(big), `操作${MAX_UNDO + 4}`);
 });
+
+test('操作の名前: 表の作り直し・次の大会の開始・ファイルの読込では1試合分の名前にならない（#115）', () => {
+  const st = sample(4);
+  const withResult = { ...st, tournament: setTournamentResult(st.tournament, 'R1-M1', { outcome: 'p1' }).tournament };
+  // 表の作り直し（枠の配置が変わった・結果が消えた）
+  const swapped = [...st.tournament.slots];
+  [swapped[0], swapped[1]] = [swapped[1], swapped[0]];
+  const recreated = { ...st, tournament: generateTournament(st.players.map((p) => p.id), { slots: swapped }) };
+  assert.equal(describeChange(withResult, recreated), '表の作り直し');
+  // 総当たりの作り直し（選手が増減した）
+  const lWithResult = { ...st, league: setLeagueResult(st.league, 'L1', { outcome: 'p1' }).league };
+  const lRecreated = { ...st, league: generateLeague(st.players.slice(0, 3).map((p) => p.id)) };
+  assert.equal(describeChange(lWithResult, lRecreated), '表の作り直し');
+  // 次の大会の開始（history が増え、今の表が空になる）
+  const nextEd = { ...st, tournament: null, league: null, history: [{ edition: 1, players: st.players }] };
+  assert.equal(describeChange(withResult, nextEd), '次の大会の開始');
+  // 別の大会ファイルの読込（名簿・大会名・表がまとめて替わる）
+  const other = sample(4);
+  other.meta.title = '別の大会';
+  other.tournament = setTournamentResult(other.tournament, 'R1-M2', { outcome: 'p2' }).tournament;
+  assert.equal(describeChange(withResult, other), DEFAULT_LABEL);
+  // 新規（名簿・表がまとめて空になる）
+  assert.equal(describeChange(withResult, createState()), DEFAULT_LABEL);
+});

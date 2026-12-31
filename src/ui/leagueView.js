@@ -22,6 +22,7 @@ import { playerName, tableName } from '../core/state.js';
 import { assignTable, pickNextMatch } from '../core/result.js';
 import { sanitizeFilter, filterRows, countText, STATUS_FILTERS, MAX_NAME_FILTER } from '../core/matchFilter.js';
 import { leagueRoundKeys, defaultLeagueRoundKey, restNames, playerOpponentRows } from '../core/leagueRounds.js';
+import { rosterChangedForTable } from '../core/attendance.js';
 
 const panel = () => document.getElementById('panel-league');
 
@@ -94,8 +95,7 @@ export function renderLeague() {
   }
   const res = resolveLeague(l, st.tables);
   const prog = leagueProgress(res);
-  const ids = st.players.map((p) => p.id);
-  const changed = l.playerIds.length !== ids.length || l.playerIds.some((id) => !ids.includes(id));
+  const changed = rosterChangedForTable(l.playerIds, st.players);
   const pct = prog.total ? Math.round((prog.done / prog.total) * 100) : 0;
   const matrix = leagueMatrixTable(st);
   const pairs = new Map();

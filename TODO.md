@@ -24,7 +24,7 @@
 - 総当たり表は、画面では未対戦のマスに「・」を出すが、PNG・CSV では空欄（色ではなく表示の違い）
 - 結果入力は「勝者＋スコア（任意）」の1種類。セット数・ゲーム内訳などの詳細は記録できない
 - 総当たりの対戦マトリクスは人数が多い（30人以上）と横に長く、PNG が大きくなる
-- `npm audit` の残り: high は 0 件。moderate 15 件はすべて electron-builder の依存（minimatch・glob など、ビルド時のみ使用、配布物には含まれない）。`npm audit fix --force` は electron-builder を 20.23.1 に下げるため使わない。electron-builder の次の版で解消する見込み
+- `npm audit` の残り（2026-12-31・#114）: critical は 0 件（`npm audit fix` で `cross-spawn` を解消、`npm audit --omit=dev` は 0 件）。残る high 1 件（`tar <=8.2.0`）と moderate 7 件（`minimatch`・`semver`）はすべて `electron-builder` の開発・ビルド時のみの依存で、アプリの実行時・配布物には含まれない。`npm audit fix --force` は `electron-builder` を破壊的に変更するため使わず、`electron-builder` 側の対応を待つ
 - 欠席の2人が同じ試合に入ると、上の枠の不戦勝になり（PLAN D42）、欠席の選手が勝ち上がって表彰・順位に載ることがある。直し方の案は `docs/improvement-plan-3.md` の M8（判断待ち）
 - コードの読み直し（2026-11-15）で見つかり、まだ直していないもの: `docs/improvement-plan-3.md` の M9〜M30（共有の制限が同時の送信・IPv6 で効きにくい、トーナメント表の長い名前のはみ出し、など）
 - 試合結果の CSV のスコアは `="3-1"` の形で出る（Excel が日付に変えるのを防ぐため。PLAN D67）。表計算ソフト以外で開くと、式の形のまま見える

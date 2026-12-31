@@ -2,7 +2,24 @@
 
 実行日: 2026-11-15 / 環境: Linux（クラウドコンテナ）、Node.js 22.22.0、Chromium（Playwright 1.56.1 の 1194）、Electron 44.10.1
 
-最新の実行（2026-11-26・2つのタブと共有の修正 R-22〜R-24。PLAN D71）: `npm test` 373 / 373、`npm run test:e2e` 359 / 359 成功（Chromium は事前インストール版 1243 を PW_CHROMIUM_PATH で指定）。`npm run test:electron`・`npm run dist:win` は今回未実行（Electron の起動の処理は変えていない）
+最新の実行（2026-12-31・大会進行・UI・依存の修正 #108〜#115）: `npm run build` 成功、`npm test` 378 / 378、`PW_CHROMIUM_PATH=/usr/bin/google-chrome npm run test:e2e` 366 / 366 成功、`npm audit` critical 0 件（`npm audit --omit=dev` 0 件）。`npm run test:electron`・Windows 版ビルド（`windows.yml`）・Safari/Firefox は未検証
+
+## 2026-12-31 大会進行・UI・依存の修正（#108〜#115）
+
+| 項目 | 結果 |
+| --- | --- |
+| `npm run build` | 成功 |
+| `npm test` | 378 / 378 成功（`undoLabel.test.js` に 1件、`csv.test.js` に 1件、`attendance.test.js` に 3件を追加） |
+| `npm run test:e2e` | 366 / 366 成功（`setupBugs.spec.js` に #108〜#113・#115 の 7件を追加） |
+| #108 開催日時のキーボード入力 | E2E: キーボード1文字ずつの日付入力・年打ち直し時の時刻保持・当日の時刻入力・過去時刻の確定時拒否を確認 |
+| #109 名簿の置き換え・全員削除 | 単体・E2E: 同じ名前の ID・出欠を引き継ぎ、表から外れる人数と「削除された参加者」の警告を確認 |
+| #110 連続欠席の不戦連鎖 | 単体・E2E: 3人・5人で欠席の順番によらず決勝まで不戦勝になり、`stopWalkover` で戻した人は不戦にならない |
+| #111 欠席除外時の作り直し案内 | 単体・E2E: 「欠席の人を除いて作る」直後はトーナメント・総当たりとも案内なし、出席に戻すと案内が出る |
+| #112 数値変更直後の表作成とフォーカス | E2E: 卓の数変更直後に1回目で総当たり表を作成でき、↑↓連打・並べ替え後もフォーカスが維持される |
+| #113 CSV 名簿のカンマ・改行・引用符 | 単体・E2E: 往復テストおよび CSV 取込画面で1人として登録されることを確認 |
+| #114 依存脆弱性 | `npm audit fix`（`--force` なし）で `cross-spawn` の Critical を解消（critical 0・`--omit=dev` 0）。残る `tar` High（`electron-builder` ビルド時依存）は `TODO.md` に記録 |
+| #115 「元に戻す」の表示名 | 単体・E2E: 表の作り直し・次の大会の開始・ファイル読込で1試合分の名前にならない |
+| Windows 版ビルド（`windows.yml`）・Electron・Safari/Firefox | **未検証**（ローカル Linux + Chromium で確認） |
 
 ## 2026-11-26 2つのタブと共有（PR #81 の差分レビューの R-22〜R-24。PLAN D71）
 
