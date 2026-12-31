@@ -241,5 +241,25 @@ test('mergeSharedHistory: 別の大会の履歴では公開済みの履歴を置
   // 共有側で途中の回（第2回）が削除されていたときは復活させない
   const serverDeletedMid = [a.history[0], a.history[2]];
   assert.deepEqual(mergeSharedHistory(a.history, serverDeletedMid).map((e) => e.edition), [1, 3]);
+
+  // キーの順序が異なる（ローカルのメモリ由来と parseState 由来など）場合でも同じ回として統合できる
+  const reordered = structuredClone(remoteTrimmed).map((e) => ({
+    ...e,
+    players: e.players.map(({ id, name }) => ({ name, id })),
+    tournament: e.tournament
+      ? {
+        results: Object.fromEntries(Object.entries(e.tournament.results).reverse()),
+        playerIds: e.tournament.playerIds,
+        thirdPlace: e.tournament.thirdPlace,
+        placement: e.tournament.placement,
+        seedCount: e.tournament.seedCount,
+        slots: e.tournament.slots,
+        size: e.tournament.size,
+        tableOverrides: e.tournament.tableOverrides,
+        started: e.tournament.started,
+      }
+      : null,
+  }));
+  assert.deepEqual(mergeSharedHistory(a.history, reordered).map((e) => e.edition), [1, 2, 3], 'キー順が違っても省かれた古い回を残す');
 });
 

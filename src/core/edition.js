@@ -131,13 +131,21 @@ export function fitForShare(state, limit = SHARE_LIMIT_CHARS) {
   return st;
 }
 
+/** キーの順序に依存しない文字列化（JSON.stringify と同じくオブジェクトの undefined 属性は省く） */
+function canonicalStringify(val) {
+  if (val === null || typeof val !== 'object') return JSON.stringify(val);
+  if (Array.isArray(val)) return `[${val.map((v) => (v === undefined ? 'null' : canonicalStringify(v))).join(',')}]`;
+  const keys = Object.keys(val).filter((k) => val[k] !== undefined).sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalStringify(val[k])}`).join(',')}}`;
+}
+
 /** 2つの過去の回の記録が同じ大会の同じ回かを確かめる（保存・読込の往復後でも一致する項目で比べる） */
 function sameEditionEntry(a, b) {
   if (!a || !b || a.edition !== b.edition) return false;
   if ((a.archivedAt || '') !== (b.archivedAt || '')) return false;
-  return JSON.stringify(a.players) === JSON.stringify(b.players)
-    && JSON.stringify(a.tournament) === JSON.stringify(b.tournament)
-    && JSON.stringify(a.league) === JSON.stringify(b.league);
+  return canonicalStringify(a.players) === canonicalStringify(b.players)
+    && canonicalStringify(a.tournament) === canonicalStringify(b.tournament)
+    && canonicalStringify(a.league) === canonicalStringify(b.league);
 }
 
 /**
