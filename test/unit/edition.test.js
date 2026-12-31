@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  currentEdition, eventTitle, startNextEdition, deleteEdition, editionState, editionSummary, fitForShare, MAX_HISTORY,
+  currentEdition, eventTitle, startNextEdition, deleteEdition, editionState, editionSummary, fitForShare, mergeSharedHistory, MAX_HISTORY,
 } from '../../src/core/edition.js';
 import { createState, parseState, serializeState } from '../../src/core/state.js';
 import { generateTournament, resolveBracket, setTournamentResult } from '../../src/core/bracket.js';
@@ -204,3 +204,42 @@ test('1回分の大きさの目安: 小さな大会なら、上限（20回）ま
   const one = JSON.stringify(startNextEdition(st).state.history[0]).length;
   assert.ok(one * MAX_HISTORY < 900000, `1回分 ${one} 文字`);
 });
+
+test('mergeSharedHistory: 別の大会の履歴では公開済みの履歴を置き換えない。同じ大会の省かれた古い回だけを残す（#102）', () => {
+  // 大会 A（第1・2・3回が過去）
+  let a = finishTournament(base());
+  a = finishTournament(startNextEdition(a).state);
+  a = finishTournament(startNextEdition(a).state);
+  a = startNextEdition(a).state;
+  assert.deepEqual(a.history.map((e) => e.edition), [1, 2, 3]);
+
+  // 共有側（fitForShare で第1回が省かれ、[2, 3] だけ載っている。シリアライズ→パースを経由）
+  const remoteTrimmed = parseState(serializeState({ ...a, history: a.history.slice(1) })).state.history;
+  const merged = mergeSharedHistory(a.history, remoteTrimmed);
+  assert.deepEqual(merged.map((e) => e.edition), [1, 2, 3], '同じ大会なら省かれた古い回を残す');
+  assert.equal(merged[0].players[0].name, a.history[0].players[0].name);
+
+  // 共有側にさらに新しい第4回が増えていても、重なる回（2, 3）が一致すれば第1回を残す
+  const a4 = startNextEdition(finishTournament({ ...a, history: remoteTrimmed })).state.history;
+  assert.deepEqual(mergeSharedHistory(a.history, a4).map((e) => e.edition), [1, 2, 3, 4]);
+
+  // 別の大会 B（同じ件数でも別名簿・別結果）: 共有側の履歴をそのまま使う
+  let b = base();
+  b.meta.title = '冬の大会';
+  b.players = Array.from({ length: 4 }, (_, i) => ({ id: `w${i + 1}`, name: `冬選手${i + 1}` }));
+  b = finishTournament(b);
+  b = finishTournament(startNextEdition(b).state);
+  b = startNextEdition(b).state;
+  const diff1 = mergeSharedHistory(b.history, [a.history[0]]);
+  assert.deepEqual(diff1.map((e) => e.players[0].name), ['選手1']);
+  const diff2 = mergeSharedHistory(b.history, remoteTrimmed);
+  assert.deepEqual(diff2.map((e) => e.edition), [2, 3], '別の大会の第1回は混ぜない');
+
+  // 共有側に履歴が無いときは、端末の履歴を混ぜない
+  assert.deepEqual(mergeSharedHistory(b.history, []), []);
+
+  // 共有側で途中の回（第2回）が削除されていたときは復活させない
+  const serverDeletedMid = [a.history[0], a.history[2]];
+  assert.deepEqual(mergeSharedHistory(a.history, serverDeletedMid).map((e) => e.edition), [1, 3]);
+});
+
