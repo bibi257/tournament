@@ -6,6 +6,7 @@
 
 import { normalizeResultInput, assignTable } from './result.js';
 import { isStartTime, applyStarted } from './started.js';
+import { newId } from './players.js';
 
 export const MIN_PLAYERS = 2;
 export const MAX_PLAYERS = 128;
@@ -61,6 +62,7 @@ export function generateTournament(playerIds, { seedCount = 0, placement = 'orde
   const ranked = [...head, ...rest];
   const slots = given ? checkSlots(given, playerIds, size) : seedOrder(size).map((rank) => (rank <= n ? ranked[rank - 1] : null));
   return {
+    id: newId('b'),
     size,
     slots,
     seedCount: seeds,

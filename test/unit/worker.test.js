@@ -635,3 +635,26 @@ test('大会データの送信の上限は、同時に届いた要求でも超�
   assert.equal(results.filter((x) => x.status === 429).length, 19);
   assert.equal(env.DB._raw.prepare('SELECT put_n FROM rooms').get().put_n, 300);
 });
+
+test('結果の報告: 表 ID が違えば同じ人でも次の大会の同じ試合 ID を報告でき、同じ表 ID 内では重複を弾く（#107）', async () => {
+  const { api } = setup();
+  const r = await newRoom(api);
+  const vt = await viewerToken(api, r.code);
+  const path = `/api/rooms/${r.code}/reports`;
+  // 第1回の表 b1 の R1-M1 を報告
+  const first = await api('POST', path, { token: vt, body: { name: '田中', matchId: 'R1-M1', tableId: 'b1', outcome: 'p1', score1: 3, score2: 1, p1: 'p1', p2: 'p2' } });
+  assert.equal(first.status, 201);
+  // 同じ表 b1 の同じ試合は重複で 409
+  const dup = await api('POST', path, { token: vt, body: { name: '田中', matchId: 'R1-M1', tableId: 'b1', outcome: 'p1', score1: 3, score2: 1, p1: 'p1', p2: 'p2' } });
+  assert.equal(dup.status, 409);
+  // 第2回の表 b2 の R1-M1 は別の表なので報告できる
+  const next = await api('POST', path, { token: vt, body: { name: '田中', matchId: 'R1-M1', tableId: 'b2', outcome: 'p2', score1: 1, score2: 3, p1: 'p1', p2: 'p2' } });
+  assert.equal(next.status, 201);
+  // 不正な tableId は 400
+  const bad = await api('POST', path, { token: vt, body: { name: '田中', matchId: 'R1-M1', tableId: '../bad', outcome: 'p1' } });
+  assert.equal(bad.status, 400);
+  // 運営の sync に tableId が含まれる
+  const syncRes = await api('GET', `/api/rooms/${r.code}/sync?rev=-1&crev=-1`, { token: r.token });
+  assert.equal(syncRes.data.reports.length, 2);
+  assert.deepEqual(syncRes.data.reports.map((x) => x.tableId), ['b1', 'b2']);
+});

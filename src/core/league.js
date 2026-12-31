@@ -2,6 +2,7 @@
 
 import { normalizeResultInput, assignTable } from './result.js';
 import { isStartTime, applyStarted } from './started.js';
+import { newId } from './players.js';
 
 export const MIN_LEAGUE_PLAYERS = 2;
 export const MAX_LEAGUE_PLAYERS = 40;
@@ -28,7 +29,7 @@ export function generateLeague(playerIds) {
     }
     arr = [arr[0], arr[m - 1], ...arr.slice(1, m - 1)];
   }
-  return { playerIds: [...playerIds], matches, results: {}, tableOverrides: {}, started: {} };
+  return { id: newId('l'), playerIds: [...playerIds], matches, results: {}, tableOverrides: {}, started: {} };
 }
 
 export function leagueRoundCount(league) {

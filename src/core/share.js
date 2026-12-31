@@ -42,6 +42,39 @@ export function decideJoin(serverState, parsed) {
   return parsed && parsed.ok ? 'ask' : 'blocked';
 }
 
+/**
+ * 認証切れからの入り直し時、サーバーの版と手元で最後に送った版を比べて方針を決める（#104）。
+ * 'keep'：サーバーが変わっていない（未送信の変更があれば送る）／
+ * それ以外は decideJoin と同じ（'ask'・'push'・'blocked'）
+ */
+export function decideRelogin(serverRev, localRev, serverState, parsed) {
+  if (Number.isInteger(localRev) && localRev >= 0 && serverRev === localRev) return 'keep';
+  return decideJoin(serverState, parsed);
+}
+
+/** 2つの共有設定が同じ共有コード・同じ役割か */
+export function sameShareSession(a, b) {
+  return !!(a && b && a.code === b.code && a.role === b.role);
+}
+
+/**
+ * 共有設定を localStorage に書いてよいか（#105）。
+ * 閲覧側の設定書き込み・トークン更新が、別タブの運営セッションを上書きしないようにする。
+ */
+export function canWriteShareCfg(stored, next, { refreshOnly = false } = {}) {
+  if (!next) return false;
+  if (next.role === 'viewer') {
+    if (refreshOnly) return sameShareSession(stored, next);
+    return stored?.role !== 'admin';
+  }
+  return true;
+}
+
+/** 共有設定を localStorage から消してよいか（自分が使っていた共有コード・役割と一致するときだけ） */
+export function canRemoveShareCfg(stored, prev) {
+  return sameShareSession(stored, prev);
+}
+
 /** 同じサーバーで配信されているページ（workers.dev・手元の確認用）なら、そのオリジンを既定にする。GitHub Pages・file:// は空 */
 export function defaultBase(loc) {
   if (loc.protocol !== 'http:' && loc.protocol !== 'https:') return '';

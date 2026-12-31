@@ -2,7 +2,20 @@
 
 実行日: 2026-11-15 / 環境: Linux（クラウドコンテナ）、Node.js 22.22.0、Chromium（Playwright 1.56.1 の 1194）、Electron 44.10.1
 
-最新の実行（2026-11-26・2つのタブと共有の修正 R-22〜R-24。PLAN D71）: `npm test` 373 / 373、`npm run test:e2e` 359 / 359 成功（Chromium は事前インストール版 1243 を PW_CHROMIUM_PATH で指定）。`npm run test:electron`・`npm run dist:win` は今回未実行（Electron の起動の処理は変えていない）
+最新の実行（2026-12-31・共有の不具合修正 #104・#105・#106・#107）: `npm run build` 成功、`npm test` 377 / 377、`PW_CHROMIUM_PATH=/usr/bin/google-chrome npm run test:e2e` 363 / 363 成功。`npm run test:electron`・本番 Cloudflare D1・Safari/Firefox は未検証
+
+## 2026-12-31 共有の不具合修正（#104・#105・#106・#107）
+
+| 項目 | 結果 |
+| --- | --- |
+| `npm run build` | 成功 |
+| `npm test` | 377 / 377 成功（`share.test.js` に 2件、`report.test.js` に 1件、`worker.test.js` に 1件を追加） |
+| `npm run test:e2e` | 363 / 363 成功（`shareBugs.spec.js` に #104〜#107 の 4件を追加） |
+| #106 終了済み共有の後の新しい閲覧リンク | E2E: 閲覧したままタブを閉じて共有終了後、新しい閲覧リンクを1回開くだけで入場。運営は別リンクを開いても切断されない |
+| #105 別タブで閲覧終了しても運営タブを維持 | E2E: 同じブラウザで閲覧タブを終了しても運営タブは切断されず結果が送信される。運営タブどうしの切断は従来どおり両方切断 |
+| #104 認証切れからの入り直し | E2E: 別端末が更新済みなら選択ダイアログが出て上書きしない。他端末の更新が無ければ期限切れ中の編集をそのまま送信 |
+| #107 前大会の結果報告の誤承認・重複拒否 | 単体・E2E: 表 ID の照合により第2回や作り直し後の表では前の報告を承認不可。同じ人が新しい表の同じ試合を報告でき、同一表内の重複は 409 で拒否 |
+| 本番 Cloudflare Workers / D1・Electron・Safari/Firefox | **未検証**（ローカル D1 シム＋Chromium で確認） |
 
 ## 2026-11-26 2つのタブと共有（PR #81 の差分レビューの R-22〜R-24。PLAN D71）
 
