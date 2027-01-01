@@ -69,8 +69,8 @@ function walkoverInput(m, absentIds) {
  */
 export function applyTournamentWalkovers(tournament, absentIds) {
   const inTable = new Set(tournament.playerIds);
-  const marked = [...new Set([...(tournament.walkoverIds ?? []), ...[...absentIds].filter((id) => inTable.has(id))])];
-  const allMarked = new Set(marked);
+  const allMarked = new Set([...(tournament.walkoverIds ?? []), ...[...absentIds].filter((id) => inTable.has(id))]);
+  const marked = [...allMarked];
   let t = marked.length ? { ...tournament, walkoverIds: marked } : tournament;
   let count = 0;
   for (;;) {
