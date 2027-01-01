@@ -130,3 +130,40 @@ export function fitForShare(state, limit = SHARE_LIMIT_CHARS) {
   }
   return st;
 }
+
+/** キーの順序に依存しない文字列化（JSON.stringify と同じくオブジェクトの undefined 属性は省く） */
+function canonicalStringify(val) {
+  if (val === null || typeof val !== 'object') return JSON.stringify(val);
+  if (Array.isArray(val)) return `[${val.map((v) => (v === undefined ? 'null' : canonicalStringify(v))).join(',')}]`;
+  const keys = Object.keys(val).filter((k) => val[k] !== undefined).sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalStringify(val[k])}`).join(',')}}`;
+}
+
+/** 2つの過去の回の記録が同じ大会の同じ回かを確かめる（保存・読込の往復後でも一致する項目で比べる） */
+function sameEditionEntry(a, b) {
+  if (!a || !b || a.edition !== b.edition) return false;
+  if ((a.archivedAt || '') !== (b.archivedAt || '')) return false;
+  return canonicalStringify(a.players) === canonicalStringify(b.players)
+    && canonicalStringify(a.tournament) === canonicalStringify(b.tournament)
+    && canonicalStringify(a.league) === canonicalStringify(b.league);
+}
+
+/**
+ * 運営ログインで「公開済みの内容を読み込む」を選んだときの過去の回の統合（#102）。
+ * 公開済みの履歴を正とし、共有に載りきらなかった古い回（fitForShare が先頭から外した分）だけを、
+ * 両方にある回が一致して同じ大会だと確かめられたときだけ引き継ぐ。
+ */
+export function mergeSharedHistory(localHistory, remoteHistory) {
+  const remote = Array.isArray(remoteHistory) ? remoteHistory : [];
+  const local = Array.isArray(localHistory) ? localHistory : [];
+  if (!remote.length || !local.length) return remote;
+  const minRemote = remote.reduce((m, e) => Math.min(m, e.edition), Infinity);
+  const older = local.filter((e) => e.edition < minRemote).sort((a, b) => a.edition - b.edition);
+  if (!older.length) return remote;
+  const localByEd = new Map(local.map((e) => [e.edition, e]));
+  const overlap = remote.filter((e) => localByEd.has(e.edition));
+  if (!overlap.length || !overlap.every((e) => sameEditionEntry(localByEd.get(e.edition), e))) {
+    return remote;
+  }
+  return [...older, ...remote].slice(-MAX_HISTORY);
+}
