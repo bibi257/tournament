@@ -69,17 +69,30 @@ function walkoverInput(m, absentIds) {
  */
 export function applyTournamentWalkovers(tournament, absentIds) {
   const inTable = new Set(tournament.playerIds);
-  const marked = [...new Set([...(tournament.walkoverIds ?? []), ...[...absentIds].filter((id) => inTable.has(id))])];
+  const allMarked = new Set([...(tournament.walkoverIds ?? []), ...[...absentIds].filter((id) => inTable.has(id))]);
+  const marked = [...allMarked];
   let t = marked.length ? { ...tournament, walkoverIds: marked } : tournament;
   let count = 0;
   for (;;) {
-    const m = resolveBracket(t).matches.find((x) => x.status === 'ready' && (absentIds.has(x.p1) || absentIds.has(x.p2)));
+    // これまでに不戦にすると決めた人（walkoverIds）も含めて判定する（#110）
+    const m = resolveBracket(t).matches.find((x) => x.status === 'ready' && (allMarked.has(x.p1) || allMarked.has(x.p2)));
     if (!m) return { tournament: t, count };
-    const r = setTournamentResult(t, m.id, walkoverInput(m, absentIds));
+    const r = setTournamentResult(t, m.id, walkoverInput(m, allMarked));
     if (!r.ok) return { tournament: t, count };
     t = r.tournament;
     count++;
   }
+}
+
+/**
+ * 作成済みの表の選手一覧と現在の名簿にずれがあるか（#111）。
+ * 表に入っていない欠席者は「追加された」とみなさない。出席に戻したときや、出席の人の追加・削除は true。
+ */
+export function rosterChangedForTable(tablePlayerIds, players) {
+  const allIds = new Set(players.map((p) => p.id));
+  if (tablePlayerIds.some((id) => !allIds.has(id))) return true;
+  const inTable = new Set(tablePlayerIds);
+  return players.some((p) => !isAbsent(p) && !inTable.has(p.id));
 }
 
 /** 不戦にすると決めた選手（`walkoverIds`）の試合が新しく決まっていれば、不戦にする（結果を保存したあとに使う） */

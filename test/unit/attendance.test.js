@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createState, parseState, serializeState } from '../../src/core/state.js';
-import { makePlayers } from '../../src/core/players.js';
+import { makePlayers, replacePlayers, countUsedInTables } from '../../src/core/players.js';
 import { generateTournament, resolveBracket, tournamentRanking, setTournamentResult } from '../../src/core/bracket.js';
 import { generateLeague, resolveLeague, leagueStandings } from '../../src/core/league.js';
 import {
   attendanceCount, presentPlayers, setAbsent, allPresent, absenceImpact,
-  applyTournamentWalkovers, applyLeagueWalkovers, applyWalkovers, settleWalkovers, stopWalkover,
+  applyTournamentWalkovers, applyLeagueWalkovers, applyWalkovers, settleWalkovers, stopWalkover, rosterChangedForTable,
 } from '../../src/core/attendance.js';
 import { planSeeds } from '../../src/core/seeds.js';
 import { startNextEdition, editionState } from '../../src/core/edition.js';
@@ -209,4 +209,69 @@ test('欠席の選手を含む順位でも、トーナメントの順位は不�
   const t = applyTournamentWalkovers(generateTournament(ids(st)), new Set([st.players[0].id])).tournament;
   const rank = tournamentRanking(t);
   assert.equal(rank[0].playerId, st.players[1].id);
+});
+
+test('2人を続けて欠席にしても順番によらず次の試合が不戦になり、出席に戻した人は不戦にならない（#110）', () => {
+  // 3人: 選手1が1回戦不戦、選手2 vs 選手3
+  const st3 = sample(3);
+  const [a, b, c] = ids(st3);
+  const base3 = generateTournament([a, b, c], { seedCount: 0, placement: 'order' });
+  // 順番1: a（不戦勝ち上がり）→ b
+  let t1 = applyTournamentWalkovers(base3, new Set([a])).tournament;
+  t1 = applyTournamentWalkovers(t1, new Set([b])).tournament;
+  const res1 = resolveBracket(t1);
+  assert.equal(res1.finished, true);
+  assert.equal(res1.champion, c);
+  // 順番2: b → a
+  let t2 = applyTournamentWalkovers(base3, new Set([b])).tournament;
+  t2 = applyTournamentWalkovers(t2, new Set([a])).tournament;
+  const res2 = resolveBracket(t2);
+  assert.equal(res2.finished, true);
+  assert.equal(res2.champion, c);
+  // a を出席に戻した（stopWalkover）あとに b を欠席にしても、a との決勝は不戦にならない
+  let t3 = applyTournamentWalkovers(base3, new Set([a])).tournament;
+  t3 = stopWalkover(t3, a);
+  t3 = applyTournamentWalkovers(t3, new Set([b])).tournament;
+  const res3 = resolveBracket(t3);
+  assert.equal(res3.finished, false);
+  assert.equal(res3.matches.find((m) => m.round === 2).status, 'ready');
+  // 5人でも同様: 1回戦不戦の選手と1回戦の選手を順に欠席にしても同じ結果になる
+  const st5 = sample(5);
+  const p5 = ids(st5);
+  const base5 = generateTournament(p5, { seedCount: 0, placement: 'order' });
+  const r5a = applyTournamentWalkovers(applyTournamentWalkovers(base5, new Set([p5[0]])).tournament, new Set([p5[3]])).tournament;
+  const r5b = applyTournamentWalkovers(applyTournamentWalkovers(base5, new Set([p5[3]])).tournament, new Set([p5[0]])).tournament;
+  assert.deepEqual(resolveBracket(r5a).matches.map((m) => [m.id, m.status, m.winner]), resolveBracket(r5b).matches.map((m) => [m.id, m.status, m.winner]));
+});
+
+test('rosterChangedForTable: 欠席を除いて作った表は案内が出ず、出席に戻す・追加・削除で案内が出る（#111）', () => {
+  const st = sample(4);
+  st.players = setAbsent(st.players, st.players[3].id, true);
+  const tableIds = presentPlayers(st.players).map((p) => p.id);
+  // 欠席の1人を除いて作った直後 → 変更なし
+  assert.equal(rosterChangedForTable(tableIds, st.players), false);
+  // 欠席の人を出席に戻す → 変更あり
+  const back = setAbsent(st.players, st.players[3].id, false);
+  assert.equal(rosterChangedForTable(tableIds, back), true);
+  // 出席の人を1人追加 → 変更あり
+  const added = [...st.players, { id: 'p_new', name: '新人' }];
+  assert.equal(rosterChangedForTable(tableIds, added), true);
+  // 表に含まれる人を削除 → 変更あり
+  const removed = st.players.slice(1);
+  assert.equal(rosterChangedForTable(tableIds, removed), true);
+});
+
+test('replacePlayers / countUsedInTables: 同じ名前の ID と出欠を引き継ぎ、表から外れる人数を数える（#109）', () => {
+  const st = sample(3);
+  st.players = setAbsent(st.players, st.players[1].id, true);
+  st.tournament = generateTournament(ids(st));
+  const next = replacePlayers(st.players, ['選手1', '選手2', '新人']);
+  assert.equal(next[0].id, st.players[0].id);
+  assert.equal(next[1].id, st.players[1].id);
+  assert.equal(next[1].absent, true);
+  assert.notEqual(next[2].id, st.players[2].id);
+  const kept = new Set(next.map((p) => p.id));
+  const dropped = st.players.filter((p) => !kept.has(p.id)).map((p) => p.id);
+  assert.equal(countUsedInTables(st, dropped), 1);
+  assert.equal(countUsedInTables(st, ids(st)), 3);
 });

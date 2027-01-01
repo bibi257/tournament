@@ -41,12 +41,41 @@ function startChange(prev, next, kind) {
   return removed.length ? { kind: 'unstart', id: removed[0] } : null;
 }
 
+const stripAbsent = (ps) => (ps ?? []).map(({ absent, ...rest }) => rest);
+
+/** 同じ種類の表どうしで、選手一覧や配置（枠・試合）が替わったか（表の作り直し） */
+function tableStructureChanged(a, b, kind) {
+  if (!a || !b) return false;
+  if (!same(a.playerIds, b.playerIds)) return true;
+  if (kind === 'tournament') {
+    return a.size !== b.size || !same(a.slots, b.slots) || !!a.thirdPlace !== !!b.thirdPlace;
+  }
+  return !same(a.matches, b.matches);
+}
+
 /**
  * 大会データを prev から next に置き換える操作の名前。
  * @returns {string} 例:「結果の保存（No.3）」「試合の開始（No.1）」「参加者の変更」。分からなければ「直前の操作」
  */
 export function describeChange(prev, next) {
   if (!prev || !next) return DEFAULT_LABEL;
+  const prevHist = prev.history ?? [];
+  const nextHist = next.history ?? [];
+  if (!same(prevHist, nextHist)) {
+    // 過去の大会が末尾に1件以上増え、今の表が空になったときは「次の大会の開始」
+    if (nextHist.length > prevHist.length && same(prevHist, nextHist.slice(0, prevHist.length)) && !next.tournament && !next.league) {
+      return '次の大会の開始';
+    }
+    return DEFAULT_LABEL;
+  }
+  const tableChanged = !same(prev.tournament, next.tournament) || !same(prev.league, next.league);
+  const rosterChanged = !same(stripAbsent(prev.players), stripAbsent(next.players));
+  const metaChanged = !same({ ...prev.meta, updatedAt: '' }, { ...next.meta, updatedAt: '' });
+  // 表と名簿・大会名が同時に替わったときは、ファイルの読込・新規など全体の置き換えとみなす（#115）
+  if (tableChanged && (rosterChanged || metaChanged)) return DEFAULT_LABEL;
+  for (const kind of ['tournament', 'league']) {
+    if (tableStructureChanged(prev[kind], next[kind], kind)) return '表の作り直し';
+  }
   for (const kind of ['tournament', 'league']) {
     const r = resultChange(prev, next, kind);
     if (r) return `${r.kind === 'save' ? '結果の保存' : '結果の取消'}${matchNo(r.kind === 'save' ? next : prev, kind, r.id)}`;
@@ -58,19 +87,18 @@ export function describeChange(prev, next) {
   for (const kind of ['tournament', 'league']) {
     if (!same(prev[kind]?.tableOverrides, next[kind]?.tableOverrides) && prev[kind] && next[kind]) return '卓の変更';
   }
-  if (!same(prev.tournament, next.tournament) || !same(prev.league, next.league)) {
+  if (tableChanged) {
     const made = (!prev.tournament && next.tournament) || (!prev.league && next.league);
     const gone = (prev.tournament && !next.tournament) || (prev.league && !next.league);
     if (made) return '表の作成';
     if (gone) return '表の削除';
-    return '表の変更';
+    return '表の作り直し';
   }
   if (!same(prev.players, next.players)) {
-    const strip = (ps) => (ps ?? []).map(({ absent, ...rest }) => rest);
-    return same(strip(prev.players), strip(next.players)) ? '出欠の変更' : '参加者の変更';
+    return rosterChanged ? '参加者の変更' : '出欠の変更';
   }
   if (!same(prev.tables, next.tables)) return '卓の変更';
   if (!same(prev.settings, next.settings)) return '設定の変更';
-  if (!same({ ...prev.meta, updatedAt: '' }, { ...next.meta, updatedAt: '' })) return '大会名・開催日時の変更';
+  if (metaChanged) return '大会名・開催日時の変更';
   return DEFAULT_LABEL;
 }

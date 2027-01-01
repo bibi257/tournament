@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { toCSV, parseCSV, escapeCell, decodeText, namesFromCSV } from '../../src/core/csv.js';
+import { toCSV, parseCSV, escapeCell, decodeText, namesFromCSV, formatImportNames } from '../../src/core/csv.js';
 
 test('CSV: BOM付き・CRLF・エスケープ', () => {
   const s = toCSV([['名前', '備考'], ['山田 太郎', 'a,b'], ['"引用"', '改行\nあり']]);
@@ -94,4 +94,12 @@ test('CSV: 終わりまで閉じない囲みの引用符は、文字として読
   assert.deepEqual(parseCSV('"a\n"b\n"c,d'), [['a\nb'], ['"c', 'd']]);
   // 閉じた囲みは、これまでどおり（改行を含むセル）
   assert.deepEqual(parseCSV('"a\nb",c\nd,e'), [['a\nb', 'c'], ['d', 'e']]);
+});
+
+test('名簿取込の往復: カンマ・引用符・改行を含む名前が分断されない（#113）', () => {
+  const csv = '番号,氏名\n1,"Smith, John"\n2,"Smith, Mary"\n3,"山田 太郎\n(やまだ)"\n4,"山""田"" 花子"\n';
+  const first = namesFromCSV(csv);
+  const text = formatImportNames(first);
+  const second = namesFromCSV(text);
+  assert.deepEqual(second, ['Smith, John', 'Smith, Mary', '山田 太郎 (やまだ)', '山"田" 花子']);
 });

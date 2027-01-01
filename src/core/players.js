@@ -23,6 +23,32 @@ export function makePlayers(names) {
 }
 
 /**
+ * 名簿を置き換えるとき、同じ名前の選手は既存の ID（と出欠）を引き継ぐ（#109）。
+ * 同姓同名が複数いるときは、名簿の並び順で1対1に対応させる。
+ */
+export function replacePlayers(existing, names) {
+  const pool = new Map();
+  for (const p of existing) {
+    const k = cleanName(p.name);
+    if (!pool.has(k)) pool.set(k, []);
+    pool.get(k).push(p);
+  }
+  return names.map((raw) => {
+    const name = cleanName(raw);
+    const hit = pool.get(name)?.shift();
+    return hit ? { ...hit, name } : { id: newId('p'), name };
+  });
+}
+
+/** 指定した選手 ID のうち、作成済みのトーナメント表・総当たり表に含まれている人数（#109） */
+export function countUsedInTables(st, ids) {
+  const used = new Set([...(st.tournament?.playerIds ?? []), ...(st.league?.playerIds ?? [])]);
+  let n = 0;
+  for (const id of ids) if (used.has(id)) n++;
+  return n;
+}
+
+/**
  * 名簿のチェック。
  * @returns {{errors:string[], invalidIds:Set<string>}}
  */
