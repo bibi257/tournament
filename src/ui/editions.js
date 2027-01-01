@@ -6,7 +6,7 @@
 
 import { getState, setState, setReadOnly, setRemoteState, reloadLocal } from './store.js';
 import { h, toast } from './io.js';
-import { isAdmin, isViewer, onShareChange, setRemoteStateHandler } from './share.js';
+import { isAdmin, isViewer, onShareChange, setRemoteStateHandler, setBeforeEnterViewerHandler, flushPendingPush } from './share.js';
 import {
   currentEdition, startNextEdition, deleteEdition, editionState, editionSummary,
 } from '../core/edition.js';
@@ -149,9 +149,9 @@ export function leaveEdition() {
   viewing = null;
   real = null;
   document.body.classList.remove('archive-view');
-  if (asViewer) {
-    // 共有の閲覧者: 見ている間に届いた最新の公開内容に戻る
-    if (isViewer()) setRemoteState(latest);
+  if (asViewer || isViewer()) {
+    // 共有の閲覧者: 見ている間に届いた最新の公開内容に戻る。閲覧中なら読み取り専用は外さない（#103）
+    if (isViewer() && latest) setRemoteState(latest);
     asViewer = false;
     renderBanner();
     window.dispatchEvent(new CustomEvent('app:tab', { detail: 'tournament' }));
@@ -160,8 +160,20 @@ export function leaveEdition() {
   document.body.classList.remove('viewer');
   setReadOnly(false);
   reloadLocal();
+  flushPendingPush();
   renderBanner();
   window.dispatchEvent(new CustomEvent('app:tab', { detail: 'setup' }));
+}
+
+/** 自分の過去の大会を見ている状態のまま共有の閲覧へ入るとき、先に過去表示を片付ける（#103） */
+function exitArchiveForViewer() {
+  if (viewing === null) return;
+  viewing = null;
+  real = null;
+  asViewer = false;
+  document.body.classList.remove('archive-view');
+  const el = document.getElementById('edition-banner');
+  if (el) { el.hidden = true; el.innerHTML = ''; }
 }
 
 /** 共有から届いた最新の内容。過去の回を見ている間は画面を変えず、戻ったときに表示する */
@@ -179,6 +191,7 @@ function onRemote(next) {
 
 export function setupEditions() {
   setRemoteStateHandler(onRemote);
+  setBeforeEnterViewerHandler(exitArchiveForViewer);
   // 閲覧をやめた・共有が終わったときに、バナーと見ていた回の状態を片付ける
   onShareChange(() => {
     if (viewing !== null && asViewer && !isViewer()) {

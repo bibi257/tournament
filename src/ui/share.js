@@ -4,7 +4,7 @@
 // 運営: 保存のたびに大会データを送信（少し待ってまとめて）。閲覧者: 15秒ごとに更新を確認。
 // 閲覧中は store を読み取り専用にし、この端末の自動保存データを上書きしない。
 
-import { getState, setState, setReadOnly, setRemoteState, reloadLocal, onSaved } from './store.js';
+import { getState, setState, setReadOnly, isReadOnly, setRemoteState, reloadLocal, onSaved } from './store.js';
 import { toast, h } from './io.js';
 import { createState, parseState } from '../core/state.js';
 import { openQr } from './qrDialog.js';
@@ -49,6 +49,11 @@ export const onShareChange = (f) => listeners.add(f);
 let applyRemote = setRemoteState;
 export function setRemoteStateHandler(fn) {
   applyRemote = fn;
+}
+/** 閲覧を始める直前の片付け（自分の過去の大会を表示中なら閉じる。循環参照を避けるため editions.js が登録する: #103） */
+let beforeEnterViewer = () => {};
+export function setBeforeEnterViewerHandler(fn) {
+  beforeEnterViewer = fn;
 }
 const emit = () => listeners.forEach((f) => f());
 export const isSharing = () => !!S.cfg;
@@ -173,6 +178,7 @@ function useSession(base, data, role) {
 }
 
 function enterViewer() {
+  beforeEnterViewer();
   setReadOnly(true);
   document.body.classList.add('viewer');
   setRemoteState(createState());
@@ -237,9 +243,9 @@ async function joinAdmin(args) {
   S.comments = r.comments || [];
   S.reports = r.reports || [];
   if (choice === 'load') {
-    // 共有には過去の回を全部は載せないことがあるため、この端末の過去の回のほうが多ければそれを残す
+    // 公開済みの履歴を正とし、同じ大会だと確かめられたときだけ共有から省かれた古い回を残す（#102）
     const mine = getState().history ?? [];
-    setState({ ...parsed.state, history: mine.length >= parsed.state.history.length ? mine : parsed.state.history });
+    setState({ ...parsed.state, history: mergeSharedHistory(mine, parsed.state.history) });
     toast('公開済みの大会データを読み込みました');
   } else {
     await pushNow();
@@ -333,6 +339,8 @@ async function closeShare() {
 export async function pushNow() {
   if (!isAdmin() || S.status === 'auth') return;
   clearTimeout(pushTimer);
+  // 過去の大会の閲覧中（読み取り専用）は getState() が過去の回を返すため送らず、戻ったあとに送れるよう dirty を残す（#101）
+  if (isReadOnly()) { dirty = true; return; }
   if (pushing) { dirty = true; return; }
   const sid = sessionId;
   pushing = true;
@@ -369,7 +377,13 @@ function schedulePush() {
   dirty = true;
   if (S.status === 'auth') return;
   clearTimeout(pushTimer);
+  if (isReadOnly()) return;
   pushTimer = setTimeout(pushNow, PUSH_DELAY_MS);
+}
+
+/** 過去の大会の閲覧（読み取り専用）を終えたあと、保留していた変更があれば送信を予約する（#101） */
+export function flushPendingPush() {
+  if (dirty && isAdmin() && S.status !== 'auth' && !isReadOnly()) schedulePush();
 }
 
 // ---- 同期（コメント・閲覧者のデータ更新） ----
@@ -588,6 +602,7 @@ async function onAction(act, btn) {
   } else if (act === 'relogin') {
     await relogin(val('sh-pw'));
   } else if (act === 'push') {
+    if (isReadOnly()) throw new ShareError(0, '過去の大会を見ている間は送信できません。今の大会に戻ってから送信してください');
     await pushNow();
     if (S.status === 'error') throw new ShareError(0, S.message);
     toast('送信しました');
