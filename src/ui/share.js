@@ -156,6 +156,8 @@ function useSession(base, data, role) {
   sessionId++;
   clearTimeout(pollTimer);
   clearTimeout(pushTimer);
+  dirty = false;
+  pushing = false;
   S.cfg = { base, code: data.code, role, token: data.token, exp: data.expiresAt };
   S.rev = -1;
   S.crev = -1;
@@ -246,10 +248,13 @@ async function joinAdmin(args) {
 }
 
 async function relogin(password) {
+  const sid = sessionId;
   const { base, code } = S.cfg;
   const data = await loginAdmin({ base, code, password });
+  if (sid !== sessionId) return;
   // 入り直した直後に無条件で送ると、別端末が公開した新しい結果を古い内容で上書きする。まずサーバーの版を確かめる（#104）
   const r = await request(base, 'GET', `/api/rooms/${code}/sync?rev=-1&crev=-1`, { token: data.token });
+  if (sid !== sessionId) return;
   const parsed = r.state ? parseState(r.state) : null;
   const knownRev = Number.isInteger(S.rev) && S.rev >= 0 ? S.rev : (Number.isInteger(S.cfg?.rev) ? S.cfg.rev : -1);
   const decision = decideRelogin(r.rev, knownRev, r.state, parsed);
@@ -267,6 +272,7 @@ async function relogin(password) {
         { value: 'push', label: 'この端末の内容で公開し直す', hint: '公開済みの大会データは、この端末の内容に置き換わります' },
       ],
     });
+    if (sid !== sessionId) return;
     if (choice === null) {
       toast('入り直しを取りやめました。公開済みの大会データは変えていません');
       return;
@@ -677,6 +683,9 @@ function followOtherTabShare() {
     S.cfg = c;
     if (!same) {
       sessionId++;
+      clearTimeout(pushTimer);
+      dirty = false;
+      pushing = false;
       S.rev = Number.isInteger(c.rev) && c.rev >= 0 ? c.rev : -1;
       S.crev = -1;
       S.comments = [];
