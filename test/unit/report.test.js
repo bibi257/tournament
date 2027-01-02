@@ -37,7 +37,7 @@ test('報告の検査: スコアと勝者の矛盾・勝者もスコアも無い
   assert.equal(checkReport(st, { matchId: 'nothing', outcome: 'p1' }).ok, false);
   const ok = checkReport(st, { matchId: m.id, score1: '3', score2: '1' });
   assert.equal(ok.ok, true);
-  assert.deepEqual(ok.report, { matchId: m.id, outcome: 'p1', score1: 3, score2: 1, p1: m.p1, p2: m.p2 });
+  assert.deepEqual(ok.report, { matchId: m.id, tableId: st.tournament.id, outcome: 'p1', score1: 3, score2: 1, p1: m.p1, p2: m.p2 });
 });
 
 test('報告の検査: 総当たりの引き分けは、設定で許したときだけ', () => {
@@ -126,4 +126,28 @@ test('承認: 勝敗が不正な報告は表に反映されない（保存した
   const bad = { matchId: m.id, outcome: 'zzz', score1: null, score2: null, p1: m.p1, p2: m.p2 };
   assert.equal(applyReport(st, bad).ok, false);
   assert.equal(checkReport(st, { matchId: m.id, outcome: 'zzz' }).ok, false);
+});
+
+test('承認: 作り直した表・次の大会の表では、前の表への報告を承認できない（#107）', () => {
+  const st = sample(4);
+  const m = firstReady(st);
+  const rep = checkReport(st, { matchId: m.id, outcome: 'p1', score1: 3, score2: 1 }).report;
+  // 同じ名簿・同じ並びで表を作り直す（同じ matchId・同じ p1/p2 だが tableId が変わる）
+  const recreated = { ...st, tournament: generateTournament(st.players.map((p) => p.id), { seedCount: 0, placement: 'order' }) };
+  assert.notEqual(recreated.tournament.id, st.tournament.id);
+  const status = reportStatus(recreated, rep);
+  assert.equal(status.ok, false);
+  assert.match(status.error, /前の大会または作り直す前の表/);
+  assert.equal(applyReport(recreated, rep).ok, false);
+  // 総当たりでも同様
+  const lm = resolveLeague(st.league, st.tables).matches[0];
+  const lrep = checkReport(st, { matchId: lm.id, outcome: 'p1' }).report;
+  const recreatedLeague = { ...st, league: generateLeague(st.players.map((p) => p.id)) };
+  assert.equal(reportStatus(recreatedLeague, lrep).ok, false);
+  assert.equal(applyReport(recreatedLeague, lrep).ok, false);
+  // 旧データ（表 ID も報告の tableId も無い場合）は互換のため承認できる
+  const legacySt = { ...st, tournament: { ...st.tournament } };
+  delete legacySt.tournament.id;
+  const legacyRep = { ...rep, tableId: null };
+  assert.equal(reportStatus(legacySt, legacyRep).ok, true);
 });

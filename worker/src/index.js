@@ -166,6 +166,7 @@ async function initDb(db) {
   for (const sql of [
     'ALTER TABLE rooms ADD COLUMN put_n INTEGER NOT NULL DEFAULT 0',
     'ALTER TABLE rooms ADD COLUMN put_until INTEGER NOT NULL DEFAULT 0',
+    "ALTER TABLE reports ADD COLUMN table_id TEXT NOT NULL DEFAULT ''",
   ]) {
     try {
       await db.prepare(sql).run();
@@ -385,7 +386,7 @@ function commentRow(r) {
 }
 
 function reportRow(r) {
-  return { id: r.id, matchId: r.match_id, outcome: r.outcome, score1: r.score1, score2: r.score2, p1: r.p1, p2: r.p2, name: r.name, at: r.at };
+  return { id: r.id, matchId: r.match_id, tableId: r.table_id || null, outcome: r.outcome, score1: r.score1, score2: r.score2, p1: r.p1, p2: r.p2, name: r.name, at: r.at };
 }
 
 async function sync(env, request, url, code) {
@@ -404,7 +405,7 @@ async function sync(env, request, url, code) {
     out.comments = results.reverse().map(commentRow);
     // 結果の報告は運営だけに返す（閲覧者には見せない）。コメントと同じ変更番号（crev）で更新を知らせる
     if (auth.role === 'admin') {
-      const rows = await env.DB.prepare('SELECT id, match_id, outcome, score1, score2, p1, p2, name, at FROM reports WHERE code = ? ORDER BY id LIMIT ?')
+      const rows = await env.DB.prepare('SELECT id, match_id, table_id, outcome, score1, score2, p1, p2, name, at FROM reports WHERE code = ? ORDER BY id LIMIT ?')
         .bind(code, MAX_REPORTS).all();
       out.reports = rows.results.map(reportRow);
     }
@@ -480,6 +481,8 @@ async function postReport(env, request, code) {
   const name = cleanName(body.name);
   const matchId = String(body.matchId ?? '');
   if (!ID_PATTERN.test(matchId)) throw new HttpError(400, '報告の対象が正しくありません');
+  const tableId = body.tableId == null || body.tableId === '' ? '' : String(body.tableId);
+  if (tableId && !ID_PATTERN.test(tableId)) throw new HttpError(400, '報告の対象の表が正しくありません');
   const v = normalizeResultInput({ outcome: body.outcome, score1: body.score1, score2: body.score2 }, { allowDraw: true });
   if (!v.ok) throw new HttpError(400, v.error);
   const { outcome, score1, score2 } = v.value;
@@ -495,12 +498,13 @@ async function postReport(env, request, code) {
   if (await isLimited(env, key, 4)) throw new HttpError(429, '報告が続いています。少し待ってから送ってください');
   const total = await env.DB.prepare('SELECT COUNT(*) AS n FROM reports WHERE code = ?').bind(code).first('n');
   if (total >= MAX_REPORTS) throw new HttpError(429, `承認待ちの報告が上限（${MAX_REPORTS}件）に達しています。運営が処理するまでお待ちください`);
-  const same = await env.DB.prepare('SELECT COUNT(*) AS n, SUM(who = ?) AS mine FROM reports WHERE code = ? AND match_id = ?').bind(who, code, matchId).first();
+  const same = await env.DB.prepare('SELECT COUNT(*) AS n, SUM(who = ?) AS mine FROM reports WHERE code = ? AND match_id = ? AND table_id = ?')
+    .bind(who, code, matchId, tableId).first();
   if (same.mine > 0) throw new HttpError(409, 'この試合の結果は、すでに報告済みです。運営の承認をお待ちください');
   if (same.n >= MAX_REPORTS_PER_MATCH) throw new HttpError(429, 'この試合には報告が集まっています。運営の承認をお待ちください');
   await countHit(env, key, 60);
-  const r = await env.DB.prepare('INSERT INTO reports (code, match_id, outcome, score1, score2, p1, p2, name, at, who) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .bind(code, matchId, outcome, score1, score2, p1, p2, name, now(env), who).run();
+  const r = await env.DB.prepare('INSERT INTO reports (code, match_id, table_id, outcome, score1, score2, p1, p2, name, at, who) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind(code, matchId, tableId, outcome, score1, score2, p1, p2, name, now(env), who).run();
   await env.DB.prepare('UPDATE rooms SET crev = crev + 1 WHERE code = ?').bind(code).run();
   return json({ ok: true, id: r.meta.last_row_id, role: auth.role }, 201);
 }

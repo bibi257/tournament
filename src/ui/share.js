@@ -9,8 +9,8 @@ import { toast, h } from './io.js';
 import { createState, parseState } from '../core/state.js';
 import { openQr } from './qrDialog.js';
 import { askChoice } from './choiceDialog.js';
-import { normalizeBase, defaultBase, normalizeCode, viewerLink, codeFromHash, PASSWORD_MIN, decideJoin } from '../core/share.js';
-import { fitForShare, mergeSharedHistory } from '../core/edition.js';
+import { normalizeBase, defaultBase, normalizeCode, viewerLink, codeFromHash, PASSWORD_MIN, decideJoin, decideRelogin, canWriteShareCfg, canRemoveShareCfg } from '../core/share.js';
+import { fitForShare } from '../core/edition.js';
 
 const KEY = 'bukatsu-taikai:share';
 const NAME_KEY = 'bukatsu-taikai:comment-name';
@@ -22,7 +22,7 @@ const TIMEOUT_MESSAGE = '共有サーバーから応答がありません。通�
 
 /** 画面が読む共有の状態 */
 export const S = {
-  cfg: null, // { base, code, role, token, exp }
+  cfg: null, // { base, code, role, token, exp, rev? }
   status: 'off', // off | ok | sending | error | auth
   message: '',
   rev: -1,
@@ -39,6 +39,7 @@ let pollTimer = null;
 let pushTimer = null;
 let dirty = false;
 let pushing = false;
+let sessionId = 0; // 接続の世代番号。古い接続の応答（404 等）で新しい接続を切らないため
 const listeners = new Set();
 const $ = (id) => document.getElementById(id);
 
@@ -66,10 +67,17 @@ export function setCommentName(name) {
   try { localStorage.setItem(NAME_KEY, name); } catch { /* 無視 */ }
 }
 
-function saveCfg() {
+function saveCfg(opts = {}) {
   try {
-    if (S.cfg) localStorage.setItem(KEY, JSON.stringify(S.cfg));
-    else localStorage.removeItem(KEY);
+    if (S.cfg && canWriteShareCfg(loadCfg(), S.cfg, opts)) {
+      localStorage.setItem(KEY, JSON.stringify(S.cfg));
+    }
+  } catch { /* 無視 */ }
+}
+
+function removeCfg(prev) {
+  try {
+    if (canRemoveShareCfg(loadCfg(), prev)) localStorage.removeItem(KEY);
   } catch { /* 無視 */ }
 }
 
@@ -116,19 +124,26 @@ async function request(base, method, path, { token, body } = {}) {
 
 /** 閲覧者のトークンは期限（12時間）が来ても、パスワード不要なので自動で取り直す */
 async function rejoinViewer() {
-  const data = await request(S.cfg.base, 'POST', `/api/rooms/${S.cfg.code}/join`);
+  const sid = sessionId;
+  const cfg = S.cfg;
+  const data = await request(cfg.base, 'POST', `/api/rooms/${cfg.code}/join`);
+  if (sid !== sessionId) return;
   S.cfg = { ...S.cfg, token: data.token, exp: data.expiresAt };
-  saveCfg();
+  saveCfg({ refreshOnly: true });
 }
 
 async function call(method, path, body) {
-  const go = () => request(S.cfg.base, method, `/api/rooms/${S.cfg.code}${path}`, { token: S.cfg.token, body });
+  const sid = sessionId;
+  const cfg = S.cfg;
+  const go = () => request(cfg.base, method, `/api/rooms/${cfg.code}${path}`, { token: cfg.token, body });
   try {
     return await go();
   } catch (e) {
+    if (sid !== sessionId) throw e;
     if (e.status === 401 && isViewer()) {
       await rejoinViewer();
-      return go();
+      if (sid !== sessionId) throw e;
+      return request(S.cfg.base, method, `/api/rooms/${S.cfg.code}${path}`, { token: S.cfg.token, body });
     }
     throw e;
   }
@@ -143,6 +158,11 @@ function setStatus(status, message = '') {
 // ---- 接続・切断 ----
 
 function useSession(base, data, role) {
+  sessionId++;
+  clearTimeout(pollTimer);
+  clearTimeout(pushTimer);
+  dirty = false;
+  pushing = false;
   S.cfg = { base, code: data.code, role, token: data.token, exp: data.expiresAt };
   S.rev = -1;
   S.crev = -1;
@@ -217,6 +237,8 @@ async function joinAdmin(args) {
   }
   useSession(args.base, data, 'admin');
   S.rev = r.rev;
+  S.cfg = { ...S.cfg, rev: r.rev };
+  saveCfg();
   S.crev = r.crev;
   S.comments = r.comments || [];
   S.reports = r.reports || [];
@@ -231,25 +253,76 @@ async function joinAdmin(args) {
   emit();
 }
 
-function relogin(password) {
-  return loginAdmin({ base: S.cfg.base, code: S.cfg.code, password }).then((data) => {
-    S.cfg = { ...S.cfg, token: data.token, exp: data.expiresAt };
-    saveCfg();
+async function relogin(password) {
+  const sid = sessionId;
+  const { base, code } = S.cfg;
+  const data = await loginAdmin({ base, code, password });
+  if (sid !== sessionId) return;
+  // 入り直した直後に無条件で送ると、別端末が公開した新しい結果を古い内容で上書きする。まずサーバーの版を確かめる（#104）
+  const r = await request(base, 'GET', `/api/rooms/${code}/sync?rev=-1&crev=-1`, { token: data.token });
+  if (sid !== sessionId) return;
+  const parsed = r.state ? parseState(r.state) : null;
+  const knownRev = Number.isInteger(S.rev) && S.rev >= 0 ? S.rev : (Number.isInteger(S.cfg?.rev) ? S.cfg.rev : -1);
+  const decision = decideRelogin(r.rev, knownRev, r.state, parsed);
+  if (decision === 'blocked') {
+    toast('共有の大会データが、このアプリでは読めません。アプリを更新してから、もう一度お試しください');
+    return;
+  }
+  let choice = decision;
+  if (decision === 'ask') {
+    choice = await askChoice({
+      title: 'この共有には、公開済みの大会データがあります',
+      body: 'どちらの内容で続けるかを選んでください。キャンセルすると、どちらも変えずに再ログインを取りやめます。',
+      options: [
+        { value: 'load', label: '公開済みの内容を、この端末に読み込む', hint: 'この端末の今の大会データは、公開済みの内容に置き換わります' },
+        { value: 'push', label: 'この端末の内容で公開し直す', hint: '公開済みの大会データは、この端末の内容に置き換わります' },
+      ],
+    });
+    if (sid !== sessionId) return;
+    if (choice === null) {
+      toast('入り直しを取りやめました。公開済みの大会データは変えていません');
+      return;
+    }
+  }
+  S.cfg = { ...S.cfg, token: data.token, exp: data.expiresAt, rev: r.rev };
+  S.rev = r.rev;
+  S.crev = r.crev;
+  S.comments = r.comments || [];
+  S.reports = r.reports || [];
+  S.title = r.title;
+  S.updatedAt = r.updatedAt;
+  S.keepUntil = r.keepUntil ?? null;
+  saveCfg();
+  if (choice === 'load') {
+    const mine = getState().history ?? [];
+    setState({ ...parsed.state, history: mine.length >= parsed.state.history.length ? mine : parsed.state.history });
+    clearTimeout(pushTimer);
+    dirty = false;
     setStatus('ok');
     startPolling();
-    if (isAdmin()) pushNow();
-  });
+    toast('公開済みの大会データを読み込みました');
+  } else {
+    setStatus('ok');
+    startPolling();
+    if (choice === 'push' || dirty) await pushNow();
+  }
+  emit();
 }
 
 export function disconnect() {
+  const prev = S.cfg;
   const wasViewer = isViewer();
+  sessionId++;
   clearTimeout(pollTimer);
   clearTimeout(pushTimer);
   dirty = false;
+  pushing = false;
   S.cfg = null;
+  S.rev = -1;
+  S.crev = -1;
   S.comments = [];
   S.reports = [];
-  saveCfg();
+  removeCfg(prev);
   if (wasViewer) leaveViewer();
   setStatus('off');
 }
@@ -269,16 +342,21 @@ export async function pushNow() {
   // 過去の大会の閲覧中（読み取り専用）は getState() が過去の回を返すため送らず、戻ったあとに送れるよう dirty を残す（#101）
   if (isReadOnly()) { dirty = true; return; }
   if (pushing) { dirty = true; return; }
+  const sid = sessionId;
   pushing = true;
   dirty = false;
   setStatus('sending');
   try {
     const r = await call('PUT', '/state', { state: fitForShare(getState()) });
+    if (sid !== sessionId) return;
     S.rev = r.rev;
+    S.cfg = { ...S.cfg, rev: r.rev };
+    saveCfg();
     S.keepUntil = r.keepUntil ?? S.keepUntil;
     S.lastPush = new Date();
     setStatus('ok');
   } catch (e) {
+    if (sid !== sessionId) return;
     dirty = true;
     if (e.status === 429) {
       // 送信の上限（10分に回数まで）。拒否された変更は残しておき、少し後に自動で送り直す（PLAN D66）
@@ -289,14 +367,15 @@ export async function pushNow() {
       handleError(e, '大会データを送信できませんでした');
     }
   } finally {
-    pushing = false;
+    if (sid === sessionId) pushing = false;
   }
-  if (dirty && S.status === 'ok') schedulePush();
+  if (sid === sessionId && dirty && S.status === 'ok') schedulePush();
 }
 
 function schedulePush() {
-  if (!isAdmin() || S.status === 'auth') return;
+  if (!isAdmin()) return;
   dirty = true;
+  if (S.status === 'auth') return;
   clearTimeout(pushTimer);
   if (isReadOnly()) return;
   pushTimer = setTimeout(pushNow, PUSH_DELAY_MS);
@@ -325,13 +404,19 @@ function handleError(e, prefix) {
 
 async function pollOnce() {
   if (!S.cfg || S.status === 'auth') return;
+  const sid = sessionId;
   try {
     const r = await call('GET', `/sync?rev=${S.rev}&crev=${S.crev}`);
+    if (sid !== sessionId) return;
     S.title = r.title;
     S.updatedAt = r.updatedAt;
     S.keepUntil = r.keepUntil ?? null;
     if (r.rev !== S.rev) {
       S.rev = r.rev;
+      if (isAdmin()) {
+        S.cfg = { ...S.cfg, rev: r.rev };
+        saveCfg();
+      }
       if (isViewer() && r.state) {
         const parsed = parseState(r.state);
         if (parsed.ok) applyRemote(parsed.state);
@@ -347,6 +432,7 @@ async function pollOnce() {
     else emit();
     if (dirty && isAdmin()) schedulePush();
   } catch (e) {
+    if (sid !== sessionId) return;
     handleError(e, '共有サーバーから更新を取得できませんでした');
   }
 }
@@ -376,8 +462,8 @@ export async function deleteComment(id) {
 // ---- 結果の報告（閲覧者が送り、運営が承認する） ----
 
 /** 試合結果を報告する。表には反映されず、運営が承認したときに反映される */
-export async function postReport({ name, matchId, outcome, score1, score2, p1, p2 }) {
-  await call('POST', '/reports', { name, matchId, outcome, score1, score2, p1, p2 });
+export async function postReport({ name, matchId, tableId, outcome, score1, score2, p1, p2 }) {
+  await call('POST', '/reports', { name, matchId, tableId: tableId || null, outcome, score1, score2, p1, p2 });
   await pollOnce();
 }
 
@@ -577,8 +663,14 @@ function handleLinkHash() {
   if (!code) return;
   history.replaceState(null, '', location.pathname + location.search);
   if (S.cfg) {
-    if (S.cfg.code !== code) toast('すでに別の共有に接続しています。先に「共有」から切断してください', { error: true });
-    return;
+    if (S.cfg.code === code) return;
+    if (isViewer()) {
+      // 閲覧中（前の共有が終了して残っている場合も含む）なら、今の閲覧をやめて新しい共有に入る（#106）
+      disconnect();
+    } else {
+      toast('すでに別の共有に接続しています。先に「共有」から切断してください', { error: true });
+      return;
+    }
   }
   const base = defaultBase(location);
   if (base && !hasLocalData()) {
@@ -605,11 +697,17 @@ function followOtherTabShare() {
     const same = S.cfg?.code === c.code;
     S.cfg = c;
     if (!same) {
-      S.rev = -1;
+      sessionId++;
+      clearTimeout(pushTimer);
+      dirty = false;
+      pushing = false;
+      S.rev = Number.isInteger(c.rev) && c.rev >= 0 ? c.rev : -1;
       S.crev = -1;
       S.comments = [];
       S.reports = [];
       S.keepUntil = null;
+    } else if (Number.isInteger(c.rev) && c.rev > S.rev) {
+      S.rev = c.rev;
     }
     S.status = c.exp * 1000 < Date.now() ? 'auth' : 'ok';
     S.message = S.status === 'auth' ? '前回のログインの有効期限が切れました' : '';
@@ -618,10 +716,14 @@ function followOtherTabShare() {
     emit();
   } else if (isAdmin()) {
     // 別のタブで切断・共有の終了をした。この画面も運営をやめる（設定は消えているので、書き直さない）
+    sessionId++;
     clearTimeout(pollTimer);
     clearTimeout(pushTimer);
     dirty = false;
+    pushing = false;
     S.cfg = null;
+    S.rev = -1;
+    S.crev = -1;
     S.comments = [];
     S.reports = [];
     setStatus('off');
@@ -636,12 +738,17 @@ export function initShare() {
   window.addEventListener('hashchange', handleLinkHash);
 
   const saved = loadCfg();
+  const hashCode = codeFromHash(location.hash);
   if (saved) {
     S.cfg = saved;
+    if (isAdmin() && Number.isInteger(saved.rev) && saved.rev >= 0) S.rev = saved.rev;
     if (isViewer()) enterViewer();
     if (isAdmin() && saved.exp * 1000 < Date.now()) {
       S.status = 'auth';
       S.message = '前回のログインの有効期限が切れました';
+    } else if (isViewer() && hashCode && hashCode !== saved.code) {
+      // 新しい共有の閲覧リンクを開いた直後。古い共有への問い合わせは送らず、すぐ handleLinkHash で切り替える（#106）
+      S.status = 'ok';
     } else {
       // 閲覧者は期限が切れていても、最初の通信で自動的に取り直す（パスワード不要）
       S.status = 'ok';

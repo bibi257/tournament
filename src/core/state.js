@@ -129,6 +129,7 @@ function parseTournament(t) {
     results[id] = { p1: r.p1, p2: r.p2, winnerId: r.winnerId, ...checkResult(r, `${label}の結果`, outcome, false) };
   }
   return {
+    ...(isId(t.id) ? { id: t.id } : {}),
     size: t.size,
     slots: [...t.slots],
     seedCount: intIn(t.seedCount, 0, playerIds.length) ? t.seedCount : 0,
@@ -173,7 +174,7 @@ function parseLeague(l) {
     if (!matchIds.has(id) || !isObj(r) || !['p1', 'p2', 'draw'].includes(r.outcome)) fail(`${label}の結果`);
     results[id] = { outcome: r.outcome, ...checkResult(r, `${label}の結果`, r.outcome, true) };
   }
-  return { playerIds, matches, results, tableOverrides: cleanOverrides(l.tableOverrides), started: cleanStarted(l.started, { withPlayers: false, validId: (id) => matchIds.has(id) }) };
+  return { ...(isId(l.id) ? { id: l.id } : {}), playerIds, matches, results, tableOverrides: cleanOverrides(l.tableOverrides), started: cleanStarted(l.started, { withPlayers: false, validId: (id) => matchIds.has(id) }) };
 }
 
 /** シードの設定。古い形式（seedMode なし）で seedCount が1以上なら、名簿の上から指名した扱いにする */

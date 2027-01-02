@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  normalizeCode, normalizeBase, decideJoin, defaultBase, viewerLink, codeFromHash, commentTargets, targetLabel, formatCommentTime,
+  normalizeCode, normalizeBase, decideJoin, decideRelogin, canWriteShareCfg, canRemoveShareCfg,
+  defaultBase, viewerLink, codeFromHash, commentTargets, targetLabel, formatCommentTime,
 } from '../../src/core/share.js';
 import { createState } from '../../src/core/state.js';
 import { generateTournament } from '../../src/core/bracket.js';
@@ -102,4 +103,31 @@ test('decideJoin: 共有のデータを読めるなら ask（読み込むか、�
 test('decideJoin: 共有のデータが読めないなら blocked（上書きしない）', () => {
   assert.equal(decideJoin('{"version":99}', { ok: false, error: '新しい版' }), 'blocked');
   assert.equal(decideJoin('{"broken', { ok: false }), 'blocked');
+});
+
+test('decideRelogin: サーバーの版が保存済みと一致すれば keep、違えば decideJoin と同じ（#104）', () => {
+  assert.equal(decideRelogin(3, 3, '{"version":1}', { ok: true, state: {} }), 'keep');
+  assert.equal(decideRelogin(4, 3, '{"version":1}', { ok: true, state: {} }), 'ask');
+  assert.equal(decideRelogin(1, -1, '{"version":1}', { ok: true, state: {} }), 'ask');
+  assert.equal(decideRelogin(1, 0, null, null), 'push');
+  assert.equal(decideRelogin(2, 1, '{"version":99}', { ok: false }), 'blocked');
+});
+
+test('canWriteShareCfg / canRemoveShareCfg: 閲覧側の操作が別タブの運営設定を上書き・削除しない（#105）', () => {
+  const admin = { code: 'aaaa2222', role: 'admin' };
+  const viewerA = { code: 'bbbb3333', role: 'viewer' };
+  const viewerB = { code: 'cccc4444', role: 'viewer' };
+  // 閲覧をやめるとき、別タブの運営設定は消さない
+  assert.equal(canRemoveShareCfg(admin, viewerA), false);
+  assert.equal(canRemoveShareCfg(viewerB, viewerA), false);
+  assert.equal(canRemoveShareCfg(viewerA, viewerA), true);
+  assert.equal(canRemoveShareCfg(admin, admin), true);
+  // 閲覧の開始・トークン更新で運営設定を上書きしない
+  assert.equal(canWriteShareCfg(admin, viewerA), false);
+  assert.equal(canWriteShareCfg(admin, viewerA, { refreshOnly: true }), false);
+  assert.equal(canWriteShareCfg(viewerA, viewerA, { refreshOnly: true }), true);
+  assert.equal(canWriteShareCfg(null, viewerA), true);
+  assert.equal(canWriteShareCfg(null, viewerA, { refreshOnly: true }), false);
+  // 運営の書き込みは常に許可
+  assert.equal(canWriteShareCfg(viewerA, admin), true);
 });
